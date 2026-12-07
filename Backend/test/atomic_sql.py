@@ -14,7 +14,7 @@ class AtomicSyncTests(unittest.TestCase):
     def tearDown(self):
         self.db.close()
     def submit(self, seq=0, old=0, counter=1, elapsed=1000, taps=100, now=300000):
-        self.db.execute("INSERT INTO sync_commands VALUES('p',?,?,?,?,?,?)", (seq,old,counter,elapsed,taps,now))
+        self.db.execute("INSERT INTO sync_commands VALUES('p',?,?,?,?,?,?,?)", (seq,old,'key',counter,elapsed,taps,now))
     def snapshot(self):
         return self.db.execute('SELECT elapsed_ms,taps,sequence,version FROM players').fetchone()
     def test_success_and_replay(self):
