@@ -1,4 +1,4 @@
-import { createPrivateKey, sign, createHash } from 'node:crypto';
+import { createPrivateKey, sign } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { achievements } from '../Backend/src/achievement-catalog.mjs';
 
@@ -97,8 +97,9 @@ function icon(a,i){
 async function ensureImage(loc,a,i){
  const path='/v1/'+locType+'/'+enc(loc.id)+'/gameCenterAchievementImage';
  let existing=(await api('GET',path,undefined,true))?.data;
- if(existing?.attributes?.assetDeliveryState?.state==='COMPLETE'||existing?.attributes?.assetDeliveryState?.state==='UPLOADED')return 'existing';
- if(existing&&existing.attributes?.assetDeliveryState?.state!=='AWAITING_UPLOAD')return 'existing pending/review';
+ if(existing?.attributes?.assetDeliveryState?.state==='COMPLETE')return 'existing complete';
+ if(['UPLOAD_COMPLETE','UPLOADED'].includes(existing?.attributes?.assetDeliveryState?.state))return 'existing uploaded; processing not yet confirmed';
+ if(existing&&existing.attributes?.assetDeliveryState?.state!=='AWAITING_UPLOAD')throw Error('Existing image state needs review: '+String(existing.attributes?.assetDeliveryState?.state||'unknown'));
  const png=icon(a,i);
  if(!existing)existing=(await api('POST','/v1/'+imgType,resource(imgType,{fileName:a.id+'.png',fileSize:png.length},{gameCenterAchievementLocalization:rel(locType,loc.id)}))).data;
  const ops=existing.attributes?.uploadOperations;
@@ -110,7 +111,7 @@ async function ensureImage(loc,a,i){
   const r=await fetch(url,{method:'PUT',headers,body:png.subarray(op.offset,op.offset+op.length),redirect:'error',signal:AbortSignal.timeout(30000)});
   if(!r.ok)throw Error('Asset upload HTTP '+r.status);
  }
- await api('PATCH','/v1/'+imgType+'/'+enc(existing.id),resource(imgType,{uploaded:true,sourceFileChecksum:createHash('md5').update(png).digest('hex')},undefined,existing.id));
+ await api('PATCH','/v1/'+imgType+'/'+enc(existing.id),resource(imgType,{uploaded:true},undefined,existing.id));
  return 'uploaded; processing not yet confirmed';
 }
 async function main(){
