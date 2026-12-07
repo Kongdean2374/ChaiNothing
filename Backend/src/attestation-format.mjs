@@ -16,13 +16,17 @@ export function decodeAssertion(raw){
  return {signature:bytes(m.get('signature'),8,72),authenticatorData:bytes(m.get('authenticatorData'),37,4096)};
 }
 function extensions(auth,offset,flags,policy){
- if(!(flags&128)){
-  if(offset!==auth.length||policy.requireExtensions!==false)throw Error('Missing required signed extensions');
+ if(offset===auth.length){
+  if((flags&128)||policy.requireExtensions!==false)throw Error('Missing required signed extensions');
   return null;
  }
+ // Apple App Attest examples can append signed CBOR even without the ED flag.
+ // Require exact CBOR consumption and policy checks regardless of flag.
  const e=exactCBOR(auth.subarray(offset),4096);
  if(!(e instanceof Map))throw Error('Invalid extensions');
- const cat=e.get('apple_validation_category_01'),version=e.get('apple_bundle_version_01');
+ const encoded=e.get('apple_validation_category_01'),version=e.get('apple_bundle_version_01');
+ if(!(encoded instanceof Uint8Array)||encoded.length!==4)throw Error('Invalid validation category encoding');
+ const cat=new DataView(encoded.buffer,encoded.byteOffset,4).getUint32(0,true);
  if(!Array.isArray(policy.categories)||!policy.categories.includes(cat)||typeof version!=='string'||!Array.isArray(policy.versions)||!policy.versions.includes(version))throw Error('Unapproved app category/version');
  return {category:cat,version};
 }

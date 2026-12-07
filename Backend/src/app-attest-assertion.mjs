@@ -42,8 +42,8 @@ export async function verifyAssertionCore({authenticatorData,signature,requestBy
     if (!equal(authenticatorData.subarray(0,32),rpHash)) return null;
     // Reject attested credential data/extensions until their parsing is implemented.
     if (authenticatorData[32]&0x40) return null;
-    if (authenticatorData[32]&0x80) { if(!allowExtensions || authenticatorData.length===37) return null; }
-    else if(authenticatorData.length!==37) return null;
+    if ((authenticatorData[32]&0x80) && authenticatorData.length===37) return null;
+    if (authenticatorData.length!==37 && !allowExtensions) return null;
     const counter=new DataView(authenticatorData.buffer,authenticatorData.byteOffset,37).getUint32(33,false);
     if(counter<=lastCounter) return null;
     const nonce=await hash(join(authenticatorData,await hash(requestBytes)));
