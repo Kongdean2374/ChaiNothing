@@ -3,6 +3,7 @@ CREATE TABLE sync_commands (
   player_id TEXT PRIMARY KEY NOT NULL,
   expected_sequence INTEGER NOT NULL,
   expected_counter INTEGER NOT NULL,
+  expected_key_id TEXT NOT NULL,
   next_counter INTEGER NOT NULL,
   elapsed_delta INTEGER NOT NULL CHECK(elapsed_delta BETWEEN 0 AND 9007199254740991),
   taps_delta INTEGER NOT NULL CHECK(taps_delta BETWEEN 0 AND 9007199254740991),
@@ -15,7 +16,7 @@ BEGIN
     SELECT 1 FROM players p JOIN devices d ON d.player_id = p.player_id
     WHERE p.player_id = NEW.player_id AND p.status = 'active'
       AND p.sequence = NEW.expected_sequence
-      AND d.assertion_counter = NEW.expected_counter
+      AND d.assertion_counter = NEW.expected_counter AND d.key_id = NEW.expected_key_id
       AND NEW.next_counter > d.assertion_counter
       AND NEW.next_counter <= 4294967295
       AND NEW.now_ms - p.last_sync_ms >= 300000
