@@ -1,0 +1,43 @@
+name: Workers Runtime CI
+on:
+  push:
+    branches: [main]
+    paths: ['Backend/**', '.github/workflows/workers-runtime-ci.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: workers-runtime-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  local-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exercise cryptographic modules in local Workers runtime
+        working-directory: Backend
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false wrangler@4.34.0
+          node runtime-smoke/generate-fixture.mjs
+          ./node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 8789 --config wrangler.runtime-smoke.toml > /tmp/nothing-runtime.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/nothing-runtime.log; rm -f runtime-smoke/generated-fixture.mjs' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -s --max-time 2 http://127.0.0.1:8789/smoke -o /tmp/nothing-runtime.json; then
+              cat /tmp/nothing-runtime.json
+              node -e 'if (JSON.parse(require("node:fs").readFileSync("/tmp/nothing-runtime.json","utf8")).ok !== true) process.exit(1)'
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1

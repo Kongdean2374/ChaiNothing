@@ -22,7 +22,7 @@ export async function publishPlayer({player,verifiedGamePlayerId,config,token,se
  const plan=publicationPlan(player);
  if(!plan) return {ok:false,code:'restricted'};
  const jobs=[
- ...plan.scores.map(s=>({type:'gameCenterLeaderboardEntrySubmissions',id:s.id,value:{score:s.score}})),
+ ...plan.scores.map(s=>({type:'gameCenterLeaderboardEntrySubmissions',id:s.id,value:{score:String(s.score)}})),
  ...plan.achievements.map(a=>({type:'gameCenterPlayerAchievementSubmissions',id:a.id,value:{percentageAchieved:a.percentageAchieved}}))
  ];
  for(const job of jobs) {

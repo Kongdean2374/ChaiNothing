@@ -1,0 +1,39 @@
+import {X509Certificate,createHash,createPublicKey,verify} from 'node:crypto';
+import {appleAttestAnchors} from '../src/apple-attest-anchors.mjs';
+import {makeGameCenterResolver,makeAppAttestChainVerifier} from '../src/apple-trust.mjs';
+import {makePinnedCMSVerifier} from '../src/cms-receipt-verifier.mjs';
+import {makeReceiptVerifier} from '../src/app-attest-receipt.mjs';
+import worker from '../src/worker.mjs';
+import fixture from './generated-fixture.mjs';
+
+function ensure(x,label){if(!x)throw Error(label);}
+const bytes=s=>Buffer.from(s,'base64');
+const pin=b=>createHash('sha256').update(b).digest('hex');
+// CI-only Worker, never part of a deploy config. No remote DB or Apple requests.
+export default {async fetch(req){
+ if(new URL(req.url).pathname!=='/smoke')return new Response(null,{status:404});
+ try{
+  const root=appleAttestAnchors();
+  const rootCert=new X509Certificate(root.rootDER);
+  ensure(rootCert.verify(rootCert.publicKey),'official anchor');
+  const der=bytes(fixture.root),leaf=bytes(fixture.leaf);
+  const x=new X509Certificate(leaf),ca=new X509Certificate(der);
+  ensure(x.checkIssued(ca)&&x.verify(ca.publicKey),'fixture certificate chain');
+  const key=createPublicKey(x.publicKey.export({type:'spki',format:'pem'}));
+  ensure(verify('sha256',bytes(fixture.payload),key,bytes(fixture.signature)),'RSA signature');
+  const resolve=makeGameCenterResolver({leafPins:[pin(leaf)],send:async()=>new Response(leaf,{headers:{'cache-control':'max-age=60'}})});
+  ensure(await resolve(new URL('https://static.gc.apple.com/fixture.cer')),'Game Center key import');
+  ensure(await resolve(new URL('https://example.com/fixture.cer'))===null,'URL restriction');
+  const cms=makePinnedCMSVerifier({rootDER:der,rootPin:pin(der),signerPins:[pin(leaf)]});
+  const raw=bytes(fixture.cms),payload=await cms(raw,{now:Date.now()});
+  ensure(payload&&Buffer.from(payload).equals(bytes(fixture.payload)),'CMS signature');
+  raw[raw.length-1]^=1;
+  ensure(await cms(raw,{now:Date.now()})===null,'CMS rejects tampering');
+  const receipt=makeReceiptVerifier({verifyCMS:async()=>null});
+  const attest=makeAppAttestChainVerifier({...root,verifyReceipt:receipt});
+  ensure(await attest({chain:[],receipt:Uint8Array.of(1)})===null,'invalid attestation');
+  const res=await worker.fetch(new Request('https://localhost/v1/enroll',{method:'POST'}));
+  ensure(res.status===503,'production enrollment disabled');
+  return Response.json({ok:true});
+ }catch(e){return Response.json({ok:false,stage:String(e.message).slice(0,200)},{status:500});}
+}};

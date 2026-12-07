@@ -8,8 +8,8 @@ test('server publication submits three scores and earned achievements, with no c
  verifiedGamePlayerId:'synthetic-id',config:{enabled:true,preReleased:true,bundleId:'cc.chaihome.nothing'},token:'synthetic',send};
  assert.deepEqual(await publishPlayer(input),{ok:true,version:2,requests:6});
  assert.equal(calls.length,6);
- assert.equal(calls[0].data.attributes.score,60);
- assert.equal(calls[2].data.attributes.score,150);
+ assert.equal(calls[0].data.attributes.score,'60');
+ assert.equal(calls[2].data.attributes.score,'150');
  assert.equal(calls[3].data.attributes.percentageAchieved,100);
  assert.ok(calls.every(c=>c.url.startsWith('https://api.appstoreconnect.apple.com/v1/')&&c.data.attributes.scopedPlayerId==='synthetic-id'));
  calls.length=0;
