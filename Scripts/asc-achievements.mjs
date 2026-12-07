@@ -14,7 +14,7 @@ const names = [
  ['十小時毫無成果','Ten Hours, Zero Results'],
  ['人生少了一天','A Day Gone'],
  ['百小時的虛無','A Hundred Hours of Nothing'],
- ['五百小時沒有進展','Five Hundred Hours, No Progress'],
+ ['五百小時沒有進展','500 Hours, Zero Progress'],
  ['千小時的虛無','A Thousand Hours of Nothing'],
  ['虛無本身','Nothing Itself'],
  ['第一次戳戳','First Poke'],
@@ -40,6 +40,12 @@ function localizations(a,i) {
 }
 const wanted=achievements.map((a,i)=>({ ...a,referenceName:a.metric==='seconds'?'Time Wasted '+a.threshold+' Seconds':'Total Pokes '+a.threshold,localizations:localizations(a,i)}));
 if(wanted.length!==20||wanted.reduce((n,a)=>n+a.points,0)!==1000) throw Error('Catalog invariant failed');
+// Conservative local limits; validate every locale before contacting Apple.
+for(const a of wanted)for(const l of a.localizations){
+ if([...l.name].length>30||Buffer.byteLength(l.name)>30||!l.name.trim()) throw Error('Name exceeds local limit: '+a.id+' '+l.locale);
+ for(const k of ['beforeEarnedDescription','afterEarnedDescription'])if([...l[k]].length>100||!l[k].trim())throw Error('Description exceeds local limit: '+a.id+' '+l.locale+' '+k);
+}
+console.log('Preflight: validated all 40 localized titles and descriptions');
 
 let key;
 function token(){
@@ -62,7 +68,7 @@ async function api(method,path,body,allow404=false){
   if(r.status===429&&attempt<3){await delay(2000*(attempt+1));continue;}
   if(!r.ok){
    const j=await r.json().catch(()=>({}));
-   const codes=(j.errors||[]).map(e=>String(e.code||'').replace(/[^A-Za-z0-9_.-]/g,'')).join(',');
+   const codes=(j.errors||[]).map(e=>String(e.code||'').replace(/[^A-Za-z0-9_.-]/g,'')+(typeof e.source?.pointer==='string'?' '+e.source.pointer.replace(/[^A-Za-z0-9_./-]/g,'').slice(0,100):'')).join(',');
    throw Error(method+' '+url.pathname+' HTTP '+r.status+' '+codes);
   }
   return r.status===204?null:await r.json();
@@ -127,8 +133,9 @@ async function main(){
  const map=new Map(current.map(a=>[a.attributes.vendorIdentifier,a]));
  if(map.size!==current.length)throw Error('Duplicate achievement identifier');
  console.log('Target confirmed: '+BUNDLE+'; existing '+current.length+'/20');
- const report=[];
+ const report=[], failures=[];
  for(const [i,a] of wanted.entries()){
+ try {
   let remote=map.get(a.id);
   const attrs={referenceName:a.referenceName,points:a.points,showBeforeEarned:true,repeatable:false};
   const changed=remote&&Object.entries(attrs).some(([k,v])=>remote.attributes[k]!==v);
@@ -138,6 +145,7 @@ async function main(){
   else if(changed)remote=(await api('PATCH','/v1/'+type+'/'+enc(remote.id),resource(type,attrs,undefined,remote.id))).data;
   const locals=await list('/v1/'+type+'/'+enc(remote.id)+'/localizations?limit=100');
   for(const desired of a.localizations){
+   try {
    let loc=locals.find(l=>l.attributes?.locale===desired.locale);
    if(!loc)loc=(await api('POST','/v1/'+locType,resource(locType,desired,{gameCenterAchievement:rel(type,remote.id)}))).data;
    else if(Object.entries(desired).some(([k,v])=>k!=='locale'&&loc.attributes[k]!==v)){
@@ -146,10 +154,33 @@ async function main(){
    }
    const result=await ensureImage(loc,a,i);
    console.log(a.id+' '+desired.locale+': '+result);
+   } catch(e) {const msg=a.id+' '+desired.locale+': '+e.message; failures.push(msg); console.error(msg);}
   }
-  report.push(a.id+': '+action+'; both localizations handled');
+  report.push(a.id+': '+action+'; localizations attempted');
+ } catch(e) {const msg=a.id+': '+e.message;failures.push(msg);console.error(msg);}
  }
- console.log(report.join('\n'));
+ if(mode==='apply'){
+ const final=await list('/v1/gameCenterDetails/'+enc(detail.id)+'/gameCenterAchievements?limit=100');
+ let localized=0, complete=0,pending=0;
+ for(const a of final){
+  if(!ids.has(a.attributes?.vendorIdentifier))continue;
+  const locals=await list('/v1/'+type+'/'+enc(a.id)+'/localizations?limit=100');
+  for(const l of locals.filter(x=>['zh-Hant','en-US'].includes(x.attributes?.locale))){
+   localized++;
+   const img=(await api('GET','/v1/'+locType+'/'+enc(l.id)+'/gameCenterAchievementImage',undefined,true))?.data;
+   const state=img?.attributes?.assetDeliveryState?.state;
+   if(state==='COMPLETE')complete++;
+   else if(['UPLOADED','UPLOAD_COMPLETE'].includes(state))pending++;
+   else failures.push(a.attributes.vendorIdentifier+' '+l.attributes.locale+' image state: '+(state||'missing'));
+  }
+ }
+ const totals='Verified: '+final.length+'/20 achievements, '+localized+'/40 localizations, '+complete+'/40 completed images, '+pending+' images processing';
+ console.log(totals);report.push(totals);
+ if(final.length!==20||localized!==40||complete+pending!==40)failures.push('Incomplete remote totals');
+}
+report.push(...failures.map(x=>'ERROR: '+x));
+console.log(report.join('\n'));
  if(process.env.GITHUB_STEP_SUMMARY){const {appendFile}=await import('node:fs/promises');await appendFile(process.env.GITHUB_STEP_SUMMARY,'# ChaiNothing Game Center '+mode+'\n\n'+report.map(s=>'- '+s).join('\n')+'\n');}
+ if(failures.length)throw Error(failures.length+' issue(s); see report');
 }
 main().catch(e=>{console.error('Automation stopped: '+(e instanceof Error?e.message:'unknown error'));process.exitCode=1;});
