@@ -28,8 +28,8 @@ jobs:
         run: node --check Scripts/asc-products.mjs
       - name: Inspect or provision ChaiNothing drafts
         env:
-          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_COMMERCE_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_COMMERCE_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           MODE: ${{ inputs.mode }}
         run: node Scripts/asc-products.mjs "$MODE"
