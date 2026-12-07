@@ -31,11 +31,32 @@ async function exact(path,price){
 }
 async function availability(p){
  const sub=!!p.period;
- const kind=sub?'subscriptionAvailabilities':'inAppPurchaseAvailabilities';
- const path=p.path+'/'+(sub?'subscriptionAvailability':'inAppPurchaseAvailability');
- const a=(await api('GET',path,undefined,true))?.data;
+ const kind=sub?'subscriptionPlanAvailabilities':'inAppPurchaseAvailabilities';
+ let a;
+ if(sub){
+  const plans=await list(p.path+'/planAvailabilities?limit=100');
+  if(plans.some(x=>x.attributes?.planType!=='UPFRONT'))throw Error('Unexpected payment plan; preserve');
+  if(plans.length>1)throw Error('Multiple upfront plans; preserve');
+  a=plans[0];
+ }else a=(await api('GET',p.path+'/inAppPurchaseAvailability',undefined,true))?.data;
  const current=a?await list('/v1/'+kind+'/'+enc(a.id)+'/availableTerritories?limit=200'):[];
- return {a,current:current.map(x=>x.id),kind,path};
+ return {a,current:current.map(x=>x.id),kind};
+}
+async function configureAvailability(p){
+ const old=await availability(p);
+ const extra=old.current.filter(t=>!p.regions.includes(t));
+ if(extra.length)throw Error('Existing availability outside plan; preserve');
+ const same=old.current.length===p.regions.length&&p.regions.every(t=>old.current.includes(t));
+ if(!same){
+  if(p.period&&old.a)await api('PATCH','/v1/subscriptionPlanAvailabilities/'+enc(old.a.id)+'/relationships/availableTerritories',many('territories',p.regions));
+  else {
+   const parent=p.period?'subscription':'inAppPurchase',type=p.period?'subscriptions':'inAppPurchases';
+   await api('POST','/v1/'+old.kind,{data:{type:old.kind,attributes:{availableInNewTerritories:true,...(p.period?{planType:'UPFRONT'}:{})},relationships:{[parent]:rel(type,p.item.id),availableTerritories:many('territories',p.regions)}}});
+  }
+ }
+ const actual=await availability(p);
+ if(actual.current.length!==p.regions.length||!p.regions.every(t=>actual.current.includes(t)))throw Error('Availability readback mismatch');
+ report(p.id+' availability verified '+actual.current.length+'/'+p.regions.length);
 }
 async function inspect(p,all){
  p.av=await availability(p);
@@ -47,7 +68,7 @@ async function inspect(p,all){
   p.prices=map;p.regions=all.filter(t=>map.has(t));
   const missing=all.filter(t=>!map.has(t));if(missing.length)report(p.id+' unsupported equalizations: '+missing.join(', '));
   p.existing=await list(p.path+'/prices?include=territory,subscriptionPricePoint&limit=200');
-  for(const x of p.existing){const t=territory(x),v=point(x,'subscriptionPricePoint');if(!t||!v||!map.has(t)||map.get(t)!==v||x.attributes?.startDate&&x.attributes.startDate>new Date().toISOString().slice(0,10))throw Error('Existing price differs or scheduled; preserve '+(t||'unknown'));}
+  for(const x of p.existing){const t=territory(x),v=point(x,'subscriptionPricePoint');if(x.attributes?.planType&&x.attributes.planType!=='UPFRONT'||!t||!v||!map.has(t)||map.get(t)!==v||x.attributes?.startDate&&x.attributes.startDate>new Date().toISOString().slice(0,10))throw Error('Existing price differs or scheduled; preserve '+(t||'unknown'));}
   p.done=new Set(p.existing.map(territory));report(p.id+' NT$'+p.price+'; '+p.done.size+'/'+p.regions.length+' equalized regions priced');
  }else{
   p.base=await exact(p.path+'/pricePoints',p.price);
@@ -65,18 +86,20 @@ async function inspect(p,all){
 }
 async function apply(p){
  if(p.period){
+  await configureAvailability(p);
   for(const t of p.regions){
    if(p.done.has(t))continue;
-   await api('POST','/v1/subscriptionPrices',{data:{type:'subscriptionPrices',attributes:{preserveCurrentPrice:true},relationships:{subscription:rel('subscriptions',p.item.id),subscriptionPricePoint:rel('subscriptionPricePoints',p.prices.get(t))}}});
+   await api('POST','/v1/subscriptionPrices',{data:{type:'subscriptionPrices',attributes:{startDate:null,planType:'UPFRONT'},relationships:{subscription:rel('subscriptions',p.item.id),subscriptionPricePoint:rel('subscriptionPricePoints',p.prices.get(t))}}});
    p.done.add(t);
   }
   const actual=await list(p.path+'/prices?include=territory,subscriptionPricePoint&limit=200');
+  if(actual.some(x=>x.attributes?.planType&&x.attributes.planType!=='UPFRONT'))throw Error('Unexpected plan type in price readback');
   const map=new Map(actual.map(x=>[territory(x),point(x,'subscriptionPricePoint')]));
   if(!p.regions.every(t=>map.get(t)===p.prices.get(t)))throw Error('Subscription price readback mismatch');
  }else{
   if(!p.schedule){
-   const inline='local-price';
-   await api('POST','/v1/inAppPurchasePriceSchedules',{data:{type:'inAppPurchasePriceSchedules',relationships:{inAppPurchase:rel('inAppPurchases',p.item.id),baseTerritory:rel('territories','TWN'),manualPrices:many('inAppPurchasePrices',[inline])}},included:[{type:'inAppPurchasePrices',id:inline,attributes:{startDate:null},relationships:{inAppPurchasePricePoint:rel('inAppPurchasePricePoints',p.base.id)}}]});
+   const inline='${price1}';
+   await api('POST','/v1/inAppPurchasePriceSchedules',{data:{type:'inAppPurchasePriceSchedules',relationships:{inAppPurchase:rel('inAppPurchases',p.item.id),baseTerritory:rel('territories','TWN'),manualPrices:many('inAppPurchasePrices',[inline])}},included:[{type:'inAppPurchasePrices',id:inline,attributes:{startDate:null},relationships:{inAppPurchaseV2:rel('inAppPurchases',p.item.id),inAppPurchasePricePoint:rel('inAppPurchasePricePoints',p.base.id)}}]});
   }
   const schedule=(await api('GET',p.path+'/iapPriceSchedule')).data;
   const base=(await api('GET','/v1/inAppPurchasePriceSchedules/'+enc(schedule.id)+'/baseTerritory')).data;
@@ -84,15 +107,7 @@ async function apply(p){
   if(base?.id!=='TWN'||!manual.some(x=>territory(x)==='TWN'&&point(x,'inAppPurchasePricePoint')===p.base.id))throw Error('IAP price readback mismatch');
  }
  report(p.id+' pricing verified');
- const same=p.av.current.length===p.regions.length&&p.regions.every(t=>p.av.current.includes(t));
- if(!same){
-  const parent=p.period?'subscription':'inAppPurchase',type=p.period?'subscriptions':'inAppPurchases';
-  // Use the initial create/upsert endpoint; preserve existing territories.
-  await api('POST','/v1/'+p.av.kind,{data:{type:p.av.kind,attributes:{availableInNewTerritories:true},relationships:{[parent]:rel(type,p.item.id),availableTerritories:many('territories',p.regions)}}});
- }
- const actual=await availability(p);
- if(actual.current.length!==p.regions.length||!p.regions.every(t=>actual.current.includes(t)))throw Error('Availability readback mismatch');
- report(p.id+' availability verified '+actual.current.length+'/'+p.regions.length);
+ if(!p.period)await configureAvailability(p);
 }
 async function main(){
  const apps=await list('/v1/apps?filter%5BbundleId%5D='+enc(BUNDLE)+'&limit=10');
