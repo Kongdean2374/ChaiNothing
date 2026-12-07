@@ -1,0 +1,27 @@
+# Local credentials and signing assets
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+*.cer
+*.cert
+*.ipa
+*.xcarchive
+*.xcuserstate
+xcuserdata/
+DerivedData/
+build/
+.build/
+ChaiNothing.xcodeproj/
+.wrangler/
+node_modules/
+.DS_Store
