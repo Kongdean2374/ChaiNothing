@@ -45,3 +45,5 @@ jobs:
           PY
       - name: Test atomic sync and rollback
         run: python3 Backend/test/atomic_sql.py
+      - name: Test one-time challenges and rollback
+        run: python3 Backend/test/challenge_sql.py
