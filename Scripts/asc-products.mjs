@@ -28,9 +28,22 @@ async function locs(path,type,parentName,parentType,parentId,desired){
  for(const d of desired){
  const found=current.find(x=>x.attributes?.locale===d.locale);
  if(found){if(Object.entries(d).some(([k,v])=>found.attributes?.[k]!==v))report(parentId+' '+d.locale+' existing metadata differs; preserved');continue;}
- if(mode==='draft')await api('POST','/v1/'+type,body(type,d,{[parentName]:rel(parentType,parentId)}));
+ if(mode==='draft')await api('POST','/v2/'+type,body(type,d,{[parentName]:rel(parentType,parentId)}));
  report(parentId+' '+d.locale+' '+(mode==='draft'?'created':'missing'));
  }
+}
+async function versionLocs(parentPath,parentType,parentName,parentId,versionType,locType,desired){
+ const versions=await list(parentPath+'/versions?limit=100');
+ const drafts=versions.filter(v=>v.attributes?.state==='PREPARE_FOR_SUBMISSION');
+ if(drafts.length>1)throw Error('Multiple editable versions; stop');
+ if(!drafts.length&&versions.length)throw Error('Existing noneditable version; manual review required');
+ let draft=drafts[0];
+ if(!draft)draft=(await api('POST','/v1/'+versionType,{data:{type:versionType,relationships:{[parentName]:rel(parentType,parentId)}}})).data;
+ if(!draft?.id||draft.attributes?.state!=='PREPARE_FOR_SUBMISSION')throw Error('No editable version');
+ await locs('/v1/'+versionType+'/'+enc(draft.id)+'/localizations?limit=50',locType,'version',versionType,draft.id,desired);
+ const verified=await list('/v1/'+versionType+'/'+enc(draft.id)+'/localizations?limit=50');
+ if(!desired.every(d=>verified.some(l=>l.attributes?.locale===d.locale)))throw Error('Missing localized metadata');
+ report(parentId+' draft localizations verified '+desired.length+'/'+desired.length);
 }
 async function pricePoints(path,target){
  const p=await list(path);
@@ -54,27 +67,35 @@ async function main(){
  }
  for(const s of subscriptions){
  const matches=existingSubs.filter(x=>x.attributes?.productId===s.id);
- if(matches.length>1||matches.some(x=>x.attributes?.subscriptionPeriod!==s.period))throw Error('Conflicting subscription '+s.id);
+ if(matches.length>1||matches.some(x=>x.attributes?.subscriptionPeriod&&x.attributes.subscriptionPeriod!==s.period&&x.attributes?.state!=='MISSING_METADATA'))throw Error('Conflicting subscription '+s.id);
  }
  for(const p of products)await attempt(p.id,async()=>{
  let item=purchases.find(x=>x.attributes?.productId===p.id);
  report(p.id+' '+(item?'exists':'missing')+'; target NT$'+p.price);
- if(!item&&mode==='draft')item=(await api('POST','/v2/inAppPurchases',body('inAppPurchases',{name:p.name,productId:p.id,inAppPurchaseType:p.type,reviewNote:p.type==='CONSUMABLE'?'Optional developer support. No gameplay advantage.':'Permanent cosmetic customization.'},{app:rel('apps',app)}))).data;
+ if(!item&&mode==='draft')item=(await api('POST','/v2/inAppPurchases',body('inAppPurchases',{name:p.name,productId:p.id,inAppPurchaseType:p.type},{app:rel('apps',app)}))).data;
  if(!item)return;
  const id=enc(item.id);
- if(mode==='draft')await attempt(p.id+' localization',()=>locs('/v2/inAppPurchases/'+id+'/inAppPurchaseLocalizations?limit=100','inAppPurchaseLocalizations','inAppPurchaseV2','inAppPurchases',item.id,[{locale:'zh-Hant',name:p.type==='CONSUMABLE'?'Nothing':'Nothing+ 永久版',description:p.zh},{locale:'en-US',name:p.display,description:p.en}]));
+ if(mode==='draft')await attempt(p.id+' localization',()=>versionLocs('/v2/inAppPurchases/'+id,'inAppPurchases','inAppPurchase',item.id,'inAppPurchaseVersions','inAppPurchaseLocalizations',[{locale:'zh-Hant',name:p.type==='CONSUMABLE'?'Nothing':'Nothing+ 永久版',description:p.zh},{locale:'en-US',name:p.display,description:p.en}]));
  await attempt(p.id+' price lookup',async()=>report(p.id+' '+await pricePoints('/v2/inAppPurchases/'+id+'/pricePoints?filter%5Bterritory%5D=TWN&limit=200',p.price)));
  });
  report('Nothing+ group '+(group?'exists':'missing'));
  if(!group&&mode==='draft')group=await attempt('Nothing+ group',async()=>(await api('POST','/v1/subscriptionGroups',body('subscriptionGroups',{referenceName:'Nothing+'},{app:rel('apps',app)}))).data);
- if(group&&mode==='draft')await attempt('group localization',()=>locs('/v1/subscriptionGroups/'+enc(group.id)+'/subscriptionGroupLocalizations?limit=100','subscriptionGroupLocalizations','subscriptionGroup','subscriptionGroups',group.id,[{locale:'zh-Hant',name:'Nothing+'},{locale:'en-US',name:'Nothing+'}]));
+ if(group&&mode==='draft')await attempt('group localization',()=>versionLocs('/v1/subscriptionGroups/'+enc(group.id),'subscriptionGroups','subscriptionGroup',group.id,'subscriptionGroupVersions','subscriptionGroupLocalizations',[{locale:'zh-Hant',name:'Nothing+'},{locale:'en-US',name:'Nothing+'}]));
  for(const s of subscriptions)await attempt(s.id,async()=>{
  let sub=existingSubs.find(x=>x.attributes?.productId===s.id);
  report(s.id+' '+(sub?'exists':'missing')+'; target NT$'+s.price);
- if(!sub&&group&&mode==='draft')sub=(await api('POST','/v1/subscriptions',body('subscriptions',{name:s.name,productId:s.id,subscriptionPeriod:s.period,groupLevel:1,familySharable:false,reviewNote:'Cosmetic customization access while subscribed.'},{group:rel('subscriptionGroups',group.id)}))).data;
+ if(!sub&&group&&mode==='draft')sub=(await api('POST','/v1/subscriptions',body('subscriptions',{name:s.name,productId:s.id},{group:rel('subscriptionGroups',group.id)}))).data;
  if(!sub)return;
  const id=enc(sub.id);
- if(mode==='draft')await attempt(s.id+' localization',()=>locs('/v1/subscriptions/'+id+'/subscriptionLocalizations?limit=100','subscriptionLocalizations','subscription','subscriptions',sub.id,[{locale:'zh-Hant',name:s.zhName,description:'訂閱期間解鎖色彩及字型自訂。'},{locale:'en-US',name:s.enName,description:'Customize colors and fonts while subscribed.'}]));
+ if(mode==='draft'&&(sub.attributes?.subscriptionPeriod!==s.period||sub.attributes?.groupLevel!==1)){
+  await attempt(s.id+' period/level',async()=>{
+   if(existingSubs.some(x=>x.id===sub.id)&&sub.attributes?.state&&!['MISSING_METADATA','DEVELOPER_ACTION_NEEDED'].includes(sub.attributes.state))throw Error('Existing subscription is not an editable draft');
+   const updated=(await api('PATCH','/v1/subscriptions/'+id,{data:{type:'subscriptions',id:sub.id,attributes:{subscriptionPeriod:s.period,groupLevel:1}}})).data;
+   if(updated?.attributes?.subscriptionPeriod!==s.period)throw Error('Subscription period not confirmed');
+   report(s.id+' period verified '+s.period);
+  });
+ }
+ if(mode==='draft')await attempt(s.id+' localization',()=>versionLocs('/v1/subscriptions/'+id,'subscriptions','subscription',sub.id,'subscriptionVersions','subscriptionLocalizations',[{locale:'zh-Hant',name:s.zhName,description:'訂閱期間解鎖色彩及字型自訂。'},{locale:'en-US',name:s.enName,description:'Customize colors and fonts while subscribed.'}]));
  await attempt(s.id+' price lookup',async()=>report(s.id+' '+await pricePoints('/v1/subscriptions/'+id+'/pricePoints?filter%5Bterritory%5D=TWN&limit=200',s.price)));
  });
  report('No pricing, availability, review submission or live sale changes made.');
