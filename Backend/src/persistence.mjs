@@ -2,8 +2,8 @@ import { planSync } from './sync.mjs';
 
 // Internal service only. 'identity' and 'assertion' MUST be produced by
 // real trusted verifiers, never decoded directly from user JSON.
-export async function commitVerifiedBatch(db, identity, assertion, batch, now) {
-  if (!identity || !assertion || typeof identity.playerId !== 'string' ||
+export async function commitVerifiedBatch(db, identity, assertion, batch, now, nonce) {
+  if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce) || !identity || !assertion || typeof identity.playerId !== 'string' ||
       typeof assertion.keyId !== 'string' ||
       !Number.isSafeInteger(assertion.counter) ||
       assertion.counter < 1 || assertion.counter > 4294967295) {
@@ -24,11 +24,12 @@ export async function commitVerifiedBatch(db, identity, assertion, batch, now) {
   // rechecks sequence, status, device counter and budget against current rows.
   try {
     await db.prepare(
-      'INSERT INTO sync_commands(player_id,expected_sequence,expected_counter,expected_key_id,next_counter,elapsed_delta,taps_delta,now_ms) VALUES(?,?,?,?,?,?,?,?)'
-    ).bind(identity.playerId, row.sequence, row.assertion_counter, assertion.keyId, assertion.counter,
+      'INSERT INTO challenged_sync_commands(player_id,key_id,nonce,expected_sequence,expected_counter,next_counter,elapsed_delta,taps_delta,now_ms) VALUES(?,?,?,?,?,?,?,?,?)'
+    ).bind(identity.playerId, assertion.keyId, nonce, row.sequence, row.assertion_counter, assertion.counter,
       batch.elapsedMs, batch.taps, now).run();
   } catch (error) {
     const message = String(error);
+    if (message.includes('challenge_invalid')) return {ok:false,code:'challenge_invalid'};
     if (message.includes('sync_conflict')) return {ok:false,code:'sync_conflict'};
     if (message.includes('sync_budget_exhausted')) return {ok:false,code:'sync_budget_exhausted'};
     throw error;
