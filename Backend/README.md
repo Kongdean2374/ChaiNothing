@@ -13,3 +13,5 @@ Before deployment:
 6. Configure Apple credentials and test Sandbox/production behavior. Never ship private keys in the app.
 
 Run `npm test` from Backend. The example Wrangler configuration is not a live deployment configuration.
+
+P1 update: migration 0002 enforces atomic sequence, device counter, totals and 500 accepted batches/day. This is not a global Cloudflare quota; enrollment, rejected requests and other services still consume resources. GameKit proof verification implements signed teamPlayerID payload and RSA verification using an injected trusted key resolver. Real Apple certificate trust, timestamp units and signed team-to-game player ID mapping need production integration tests. App Attest, public routing, Apple publication, reconciliation and unlock remain disabled. Run python3 Backend/test/atomic_sql.py for SQLite transaction tests.
