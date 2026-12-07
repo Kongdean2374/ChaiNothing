@@ -30,9 +30,9 @@ export function derToRaw(der) {
   if(pos!==der.length) throw Error('DER trailing bytes');
   return raw;
 }
-export async function verifyAssertionCore({authenticatorData,signature,requestBytes}, {appId,publicKey,lastCounter}) {
+export async function verifyAssertionCore({authenticatorData,signature,requestBytes}, {appId,publicKey,lastCounter,allowExtensions=false}) {
   try {
-    if (!bytes(authenticatorData) || authenticatorData.length!==37 ||
+    if (!bytes(authenticatorData) || (authenticatorData.length<37 || authenticatorData.length>4096) ||
         !bytes(requestBytes) || !requestBytes.length || requestBytes.length>16384 ||
         typeof appId!=='string' || !appId.length ||
         !Number.isInteger(lastCounter) || lastCounter<0 || lastCounter>=4294967295 ||
@@ -41,7 +41,9 @@ export async function verifyAssertionCore({authenticatorData,signature,requestBy
     const rpHash=await hash(new TextEncoder().encode(appId));
     if (!equal(authenticatorData.subarray(0,32),rpHash)) return null;
     // Reject attested credential data/extensions until their parsing is implemented.
-    if (authenticatorData[32]&0xc0) return null;
+    if (authenticatorData[32]&0x40) return null;
+    if (authenticatorData[32]&0x80) { if(!allowExtensions || authenticatorData.length===37) return null; }
+    else if(authenticatorData.length!==37) return null;
     const counter=new DataView(authenticatorData.buffer,authenticatorData.byteOffset,37).getUint32(33,false);
     if(counter<=lastCounter) return null;
     const nonce=await hash(join(authenticatorData,await hash(requestBytes)));
