@@ -1,0 +1,35 @@
+name: In-App Purchase Pricing
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "plan = read only; apply = configure exact prices and supported territories"
+        required: true
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
+permissions:
+  contents: read
+concurrency:
+  group: chainothing-asc-products
+  cancel-in-progress: false
+jobs:
+  pricing:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate script
+        run: node --check Scripts/asc-pricing.mjs
+      - name: Plan or configure ChaiNothing pricing
+        env:
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_COMMERCE_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_COMMERCE_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          MODE: ${{ inputs.mode }}
+        run: node Scripts/asc-pricing.mjs "$MODE"
