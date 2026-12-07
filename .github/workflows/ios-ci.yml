@@ -2,7 +2,9 @@ name: iOS CI
 on:
   push:
     branches: [main]
+    paths: ['iOS/**', 'Tests/**', 'project.yml', '.github/workflows/ios-ci.yml']
   pull_request:
+    paths: ['iOS/**', 'Tests/**', 'project.yml', '.github/workflows/ios-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
