@@ -101,6 +101,8 @@ struct ContentView: View {
     @AppStorage("nothingPlusColor") private var selectedColor = "white"
     @AppStorage("nothingPlusFont") private var selectedFont = "mono"
     @State private var showStore = false
+    @State private var showAchievements = false
+    @State private var requestedOnline = false
     @State private var settings = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -181,7 +183,7 @@ struct ContentView: View {
                 .accessibilityAction { model.poke(1, haptics: haptics) }
             VStack {
                 HStack {
-                    Button { gameCenter.open() } label: {
+                    Button { showAchievements = true } label: {
                         Image(systemName: "trophy").font(.title3).padding(14)
                     }
                     .accessibilityLabel(Text(tr("排行榜與成就", "排行榜与成就", "Leaderboards and achievements")))
@@ -204,7 +206,7 @@ struct ContentView: View {
             .padding(.horizontal, 8)
         }
         .preferredColorScheme(.dark)
-        .onAppear { gameCenter.start(); commerce.start() }
+        .onAppear { commerce.start() }
         .task { await commerce.refresh() }
         .task {
             while !Task.isCancelled {
@@ -213,6 +215,16 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showStore) { CommerceView(model: commerce) }
+        .sheet(isPresented: $showAchievements, onDismiss: {
+            guard requestedOnline else { return }
+            requestedOnline = false
+            gameCenter.open()
+        }) {
+            LocalAchievementsView(model: model) {
+                requestedOnline = true
+                showAchievements = false
+            }
+        }
         .alert(tr("Game Center 無法使用", "Game Center 无法使用", "Game Center unavailable"), isPresented: Binding(
             get: { gameCenter.showError },
             set: { if !$0 { gameCenter.dismissError() } }

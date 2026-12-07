@@ -12,8 +12,9 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
     private var requested = false
     private var loginController: UIViewController?
 
-    func start() {
-        guard !started else { return }
+    private func start() {
+        guard !started || (!GKLocalPlayer.local.isAuthenticated && loginController == nil && unavailable) else { return }
+        unavailable = false
         started = true
         GKLocalPlayer.local.authenticateHandler = { [weak self] controller, error in
             Task { @MainActor in
