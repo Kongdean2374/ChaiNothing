@@ -24,8 +24,8 @@ export async function commitVerifiedBatch(db, identity, assertion, batch, now) {
   // rechecks sequence, status, device counter and budget against current rows.
   try {
     await db.prepare(
-      'INSERT INTO sync_commands(player_id,expected_sequence,expected_counter,next_counter,elapsed_delta,taps_delta,now_ms) VALUES(?,?,?,?,?,?,?)'
-    ).bind(identity.playerId, row.sequence, row.assertion_counter, assertion.counter,
+      'INSERT INTO sync_commands(player_id,expected_sequence,expected_counter,expected_key_id,next_counter,elapsed_delta,taps_delta,now_ms) VALUES(?,?,?,?,?,?,?,?)'
+    ).bind(identity.playerId, row.sequence, row.assertion_counter, assertion.keyId, assertion.counter,
       batch.elapsedMs, batch.taps, now).run();
   } catch (error) {
     const message = String(error);
