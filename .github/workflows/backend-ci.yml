@@ -43,3 +43,5 @@ jobs:
               raise AssertionError(query)
           print('SQLite schema and basic constraints verified')
           PY
+      - name: Test atomic sync and rollback
+        run: python3 Backend/test/atomic_sql.py
