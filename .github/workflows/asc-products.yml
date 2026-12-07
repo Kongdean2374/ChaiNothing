@@ -1,0 +1,35 @@
+name: In-App Purchase Setup
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "plan = read only; draft = create missing product metadata and inspect Taiwan price points"
+        required: true
+        type: choice
+        default: plan
+        options:
+          - plan
+          - draft
+permissions:
+  contents: read
+concurrency:
+  group: chainothing-asc-products
+  cancel-in-progress: false
+jobs:
+  setup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate script
+        run: node --check Scripts/asc-products.mjs
+      - name: Inspect or provision ChaiNothing drafts
+        env:
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          MODE: ${{ inputs.mode }}
+        run: node Scripts/asc-products.mjs "$MODE"
