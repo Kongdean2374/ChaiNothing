@@ -1,0 +1,35 @@
+name: Game Center Setup
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "plan = read only; apply = create/update ChaiNothing achievements"
+        required: true
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
+permissions:
+  contents: read
+concurrency:
+  group: chainothing-asc-achievements
+  cancel-in-progress: false
+jobs:
+  setup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate script
+        run: node --check Scripts/asc-achievements.mjs
+      - name: Synchronize ChaiNothing only
+        env:
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          MODE: ${{ inputs.mode }}
+        run: node Scripts/asc-achievements.mjs "$MODE"
