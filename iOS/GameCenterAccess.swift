@@ -6,6 +6,8 @@ import UIKit
 final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterControllerDelegate {
     @Published private(set) var displayName: String?
     @Published private(set) var unavailable = false
+    @Published private(set) var showError = false
+    func dismissError() { showError = false }
     private var started = false
     private var requested = false
     private var loginController: UIViewController?
@@ -48,6 +50,7 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
             controller.gameCenterDelegate = self
             presenter.present(controller, animated: true)
         } else if unavailable {
+            showError = true
             requested = false
         }
     }
