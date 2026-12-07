@@ -1,0 +1,45 @@
+name: Backend CI
+on:
+  push:
+    branches: [main]
+    paths: ['Backend/**', '.github/workflows/backend-ci.yml']
+  pull_request:
+    paths: ['Backend/**', '.github/workflows/backend-ci.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test backend policy and fail-closed routes
+        working-directory: Backend
+        run: npm test
+      - name: Validate SQLite migration
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db = sqlite3.connect(':memory:')
+          db.executescript(Path('Backend/migrations/0001_initial.sql').read_text())
+          db.execute("INSERT INTO players(player_id,last_sync_ms) VALUES('test-player',0)")
+          db.execute("INSERT INTO devices(player_id,key_id,public_key) VALUES('test-player','test-key',?)",(b'test',))
+          db.execute("INSERT INTO sync_budget(singleton,utc_day,accepted_batches) VALUES(1,'2026-12-07',0)")
+          for query in ["UPDATE players SET taps=-1", "UPDATE players SET published_version=1", "UPDATE sync_budget SET accepted_batches=501"]:
+              try:
+                  db.execute(query)
+              except sqlite3.IntegrityError:
+                  continue
+              raise AssertionError(query)
+          print('SQLite schema and basic constraints verified')
+          PY
