@@ -96,6 +96,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("haptics") private var haptics = true
     @AppStorage("keepAwake") private var keepAwake = false
+    @StateObject private var gameCenter = GameCenterAccess()
     @State private var settings = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -143,6 +144,13 @@ struct ContentView: View {
                 .accessibilityAction { model.poke(1, haptics: haptics) }
             VStack {
                 HStack {
+                    Button { gameCenter.open() } label: {
+                        Image(systemName: "trophy").font(.title3).padding(14)
+                    }
+                    .accessibilityLabel(Text(tr("排行榜與成就", "排行榜与成就", "Leaderboards and achievements")))
+                    if let name = gameCenter.displayName {
+                        Text(name).font(.caption).lineLimit(1)
+                    }
                     Spacer()
                     Button { settings = true } label: {
                         Image(systemName: "gearshape").font(.title3).padding(14)
@@ -155,6 +163,15 @@ struct ContentView: View {
             .padding(.horizontal, 8)
         }
         .preferredColorScheme(.dark)
+        .onAppear { gameCenter.start() }
+        .alert(tr("Game Center 無法使用", "Game Center 无法使用", "Game Center unavailable"), isPresented: Binding(
+            get: { gameCenter.showError },
+            set: { if !$0 { gameCenter.dismissError() } }
+        )) {
+            Button("OK") { gameCenter.dismissError() }
+        } message: {
+            Text(tr("請確認網路連線與 Game Center 登入。", "请确认网络连接与 Game Center 登录。", "Check your connection and Game Center sign-in."))
+        }
         .sheet(isPresented: $settings) {
             NavigationStack {
                 Form {
@@ -174,6 +191,12 @@ struct ContentView: View {
         }
         .onChange(of: keepAwake) { _, value in
             UIApplication.shared.isIdleTimerDisabled = scenePhase == .active && value
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            if UIApplication.shared.applicationState == .active {
+                model.setActive(true)
+                UIApplication.shared.isIdleTimerDisabled = keepAwake
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             model.setActive(false)
