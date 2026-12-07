@@ -47,3 +47,5 @@ jobs:
         run: python3 Backend/test/atomic_sql.py
       - name: Test one-time challenges and rollback
         run: python3 Backend/test/challenge_sql.py
+      - name: Test enrollment capacity constraints
+        run: python3 Backend/test/enrollment_sql.py
