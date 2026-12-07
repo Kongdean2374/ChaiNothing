@@ -1,0 +1,12 @@
+name = "chai-nothing"
+main = "src/worker.mjs"
+compatibility_date = "2026-12-07"
+workers_dev = false
+
+# Copy to a local wrangler.toml after creating a NEW dedicated D1 database.
+# Never use the ChaiDrop database ID.
+[[d1_databases]]
+binding = "DB"
+database_name = "chai-nothing"
+database_id = "REPLACE_WITH_DEDICATED_DATABASE_ID"
+migrations_dir = "migrations"
