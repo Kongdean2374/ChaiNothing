@@ -1,4 +1,5 @@
-import {X509Certificate,createHash,createPublicKey,verify} from 'node:crypto';
+import {createHash} from 'node:crypto';
+import {inspectCertificate,certificateIssuedBy,verifyCertificateSignature} from '../src/certificate-webcrypto.mjs';
 import {appleAttestAnchors} from '../src/apple-attest-anchors.mjs';
 import {makeGameCenterResolver,makeAppAttestChainVerifier} from '../src/apple-trust.mjs';
 import {makePinnedCMSVerifier} from '../src/cms-receipt-verifier.mjs';
@@ -13,14 +14,13 @@ const pin=b=>createHash('sha256').update(b).digest('hex');
 export default {async fetch(req){
  if(new URL(req.url).pathname!=='/smoke')return new Response(null,{status:404});
  try{
-  const root=appleAttestAnchors();
-  const rootCert=new X509Certificate(root.rootDER);
-  ensure(rootCert.verify(rootCert.publicKey),'official anchor');
+  const root=await appleAttestAnchors();
+  const rootCert=inspectCertificate(root.rootDER);
+  ensure(await certificateIssuedBy(rootCert,rootCert),'official anchor');
   const der=bytes(fixture.root),leaf=bytes(fixture.leaf);
-  const x=new X509Certificate(leaf),ca=new X509Certificate(der);
-  ensure(x.checkIssued(ca)&&x.verify(ca.publicKey),'fixture certificate chain');
-  const key=createPublicKey(x.publicKey.export({type:'spki',format:'pem'}));
-  ensure(verify('sha256',bytes(fixture.payload),key,bytes(fixture.signature)),'RSA signature');
+  const x=inspectCertificate(leaf),ca=inspectCertificate(der);
+  ensure(await certificateIssuedBy(x,ca),'fixture certificate chain');
+  ensure(await verifyCertificateSignature(x,bytes(fixture.payload),bytes(fixture.signature),'SHA-256'),'RSA signature');
   const resolve=makeGameCenterResolver({leafPins:[pin(leaf)],send:async()=>new Response(leaf,{headers:{'cache-control':'max-age=60'}})});
   ensure(await resolve(new URL('https://static.gc.apple.com/fixture.cer')),'Game Center key import');
   ensure(await resolve(new URL('https://example.com/fixture.cer'))===null,'URL restriction');

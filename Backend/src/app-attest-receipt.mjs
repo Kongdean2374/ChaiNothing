@@ -1,4 +1,4 @@
-import {X509Certificate} from 'node:crypto';
+import {inspectCertificate} from './certificate-webcrypto.mjs';
 // Parse only a CMS payload that has ALREADY passed trusted signature/chain
 // verification to Apple Root CA G3. Never interpret a client-supplied boolean.
 function item(b,p){
@@ -12,7 +12,6 @@ function single(b,tag){const x=item(b,0);if(x.tag!==tag||x.next!==b.length)throw
 function children(b){const list=[];for(let p=0;p<b.length;){if(list.length>=64)throw Error('DER complexity');const x=item(b,p);list.push(x);p=x.next;}return list;}
 function uint(x){if(x.tag!==2||!x.value.length||x.value.length>4||x.value[0]&128||(x.value.length>1&&x.value[0]===0&&!(x.value[1]&128)))throw Error('DER integer');return x.value.reduce((n,v)=>n*256+v,0);}
 function string(b){return new TextDecoder('utf-8',{fatal:true}).decode(b);}
-function point(c){const j=c.publicKey.export({format:'jwk'});if(j.kty!=='EC'||j.crv!=='P-256')throw Error('Receipt key');const x=Buffer.from(j.x,'base64url'),y=Buffer.from(j.y,'base64url');if(x.length!==32||y.length!==32)throw Error('Receipt key');return Buffer.concat([Buffer.from([4]),x,y]);}
 export function checkTrustedReceiptPayload(payload,{appId,publicPoint,now}){
  try{
   if(!(payload instanceof Uint8Array)||!payload.length||payload.length>32768||typeof appId!=='string'||!(publicPoint instanceof Uint8Array)||publicPoint.length!==65||!Number.isSafeInteger(now))return false;
@@ -30,8 +29,8 @@ export function checkTrustedReceiptPayload(payload,{appId,publicPoint,now}){
   if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(time))return false;
   const created=Date.parse(time);
   if(!Number.isFinite(created)||new Date(created).toISOString()!==(time.includes('.')?time:time.replace('Z','.000Z'))||created>now||now-created>300000)return false;
-  const raw=fields.get(3),cert=new X509Certificate(raw);
-  return Buffer.from(raw).equals(cert.raw)&&point(cert).equals(Buffer.from(publicPoint));
+  const raw=fields.get(3),cert=inspectCertificate(raw);
+  return Buffer.from(raw).equals(cert.raw)&&cert.kind==='EC'&&cert.curve==='P-256'&&Buffer.from(cert.point).equals(Buffer.from(publicPoint));
  }catch{return false;}
 }
 export function makeReceiptVerifier({verifyCMS}){

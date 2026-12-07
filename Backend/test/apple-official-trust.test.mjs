@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {appleAttestAnchors,rootPin} from '../src/apple-attest-anchors.mjs';
 import {checkAssertionExtensions} from '../src/attestation-format.mjs';
 import {makeReceiptVerifier,checkTrustedReceiptPayload} from '../src/app-attest-receipt.mjs';
-test('published Apple trust anchors verify their chain and pinned root',()=>{
- const a=appleAttestAnchors();
+test('published Apple trust anchors verify their chain and pinned root',async()=>{
+ const a=await appleAttestAnchors();
  assert.equal(a.rootPin,rootPin);assert.equal(a.intermediatePins.length,1);
  assert.match(a.intermediatePins[0],/^[a-f0-9]{64}$/);
 });

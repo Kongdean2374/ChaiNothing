@@ -1,11 +1,10 @@
-import {X509Certificate,createHash} from 'node:crypto';
+import {createHash} from 'node:crypto';
+import {inspectCertificate as cert,certificateIssuedBy as childOf,importCertificateKey} from './certificate-webcrypto.mjs';
 const fingerprint=bytes=>createHash('sha256').update(bytes).digest('hex');
 const validPin=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
 function pinned(cert,pins){return pins.includes(fingerprint(cert.raw));}
 function current(cert,now){return Number.isFinite(now)&&now>=Date.parse(cert.validFrom)&&now<Date.parse(cert.validTo);}
-function cert(bytes){if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>8192)throw Error('Certificate bounds');const c=new X509Certificate(bytes);if(!Buffer.from(bytes).equals(c.raw))throw Error('Expected exact DER');return c;}
 function pins(values){if(!Array.isArray(values)||!values.length||values.length>8||!values.every(validPin))throw Error('Missing reviewed certificate pins');return Object.freeze([...values]);}
-function childOf(child,parent){return child.checkIssued(parent)&&child.verify(parent.publicKey);}
 // Exact, independently reviewed certificate pins, NOT TLS trust alone.
 // No pins are supplied by an HTTP client. Rotation requires a reviewed update.
 export function makeGameCenterResolver({leafPins,send=fetch,now=Date.now}){
@@ -22,8 +21,8 @@ export function makeGameCenterResolver({leafPins,send=fetch,now=Date.now}){
    try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>8192)return null;chunks.push(value);}}
    finally{await reader.cancel().catch(()=>{});}
    const c=cert(Buffer.concat(chunks));
-   if(c.ca||!current(c,stamp)||!pinned(c,trusted)||c.publicKey.asymmetricKeyType!=='rsa'||c.publicKey.asymmetricKeyDetails?.modulusLength<2048)return null;
-   const key=await crypto.subtle.importKey('spki',c.publicKey.export({type:'spki',format:'der'}),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+   if(c.ca||!current(c,stamp)||!pinned(c,trusted)||c.kind!=='RSA')return null;
+   const key=await importCertificateKey(c);
    const control=response.headers.get('cache-control')||'';
    const maxAge=control.match(/(?:^|,)\s*max-age=(\d+)/i);
    const age=Math.max(0,Number(response.headers.get('age')||0));
@@ -68,18 +67,14 @@ export function extractAttestationNonce(raw){
 export function makeAppAttestChainVerifier({rootDER,rootPin,intermediatePins,verifyReceipt,now=Date.now}){
  if(!validPin(rootPin)||typeof verifyReceipt!=='function')throw Error('Missing trusted root/receipt policy');
  const root=cert(rootDER), intermediates=pins(intermediatePins);
- if(!root.ca||!pinned(root,[rootPin])||!childOf(root,root))throw Error('Untrusted root');
+ if(!root.ca||!pinned(root,[rootPin]))throw Error('Untrusted root');
  return async ({chain,receipt,environment,appId})=>{
   try{
    if(!Array.isArray(chain)||chain.length!==2||!(receipt instanceof Uint8Array)||!receipt.length||receipt.length>32768)return null;
    const leaf=cert(chain[0]),intermediate=cert(chain[1]),stamp=now();
-   if(![leaf,intermediate,root].every(c=>current(c,stamp))||leaf.ca||!intermediate.ca||!pinned(intermediate,intermediates)||!childOf(leaf,intermediate)||!childOf(intermediate,root))return null;
-   if(leaf.publicKey.asymmetricKeyType!=='ec'||leaf.publicKey.asymmetricKeyDetails?.namedCurve!=='prime256v1')return null;
-   const jwk=leaf.publicKey.export({format:'jwk'});
-   if(jwk.crv!=='P-256')return null;
-   const x=Buffer.from(jwk.x,'base64url'),y=Buffer.from(jwk.y,'base64url');
-   if(x.length!==32||y.length!==32)return null;
-   const publicPoint=Uint8Array.from(Buffer.concat([Buffer.from([4]),x,y]));
+   if(!await childOf(root,root)||![leaf,intermediate,root].every(c=>current(c,stamp))||leaf.ca||!intermediate.ca||!pinned(intermediate,intermediates)||!await childOf(leaf,intermediate)||!await childOf(intermediate,root))return null;
+   if(leaf.kind!=='EC'||leaf.curve!=='P-256')return null;
+   const publicPoint=Uint8Array.from(leaf.point);
    const nonce=Uint8Array.from(extractAttestationNonce(leaf.raw));
    if(await verifyReceipt({receipt,environment,appId,publicPoint,leafDER:leaf.raw,now:stamp})!==true)return null;
    return {nonce,publicPoint,receiptVerified:true};
