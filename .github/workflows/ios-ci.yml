@@ -1,0 +1,51 @@
+name: iOS CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate --spec project.yml
+          xcodebuild -version
+      - name: Select simulator
+        id: simulator
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, os
+          devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))["devices"]
+          candidates = [d for runtime, entries in devices.items() if "iOS" in runtime for d in entries if d.get("isAvailable") and d["name"].startswith("iPhone")]
+          if not candidates:
+              raise SystemExit("No available iPhone simulator")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("id=" + candidates[0]["udid"], file=out)
+          PY
+      - name: Build and test
+        run: |
+          set -o pipefail
+          xcodebuild -project ChaiNothing.xcodeproj -scheme ChaiNothing -configuration Debug \
+            -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}' \
+            -derivedDataPath build -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+      - name: Package unsigned simulator app
+        if: success()
+        run: ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/ChaiNothing.app ChaiNothing-simulator.zip
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ChaiNothing-simulator-unsigned
+          path: ChaiNothing-simulator.zip
+          retention-days: 7
