@@ -10,7 +10,7 @@ class AtomicSyncTests(unittest.TestCase):
         for path in sorted((ROOT / 'migrations').glob('*.sql')):
             self.db.executescript(path.read_text())
         self.db.execute("INSERT INTO players(player_id,last_sync_ms) VALUES('p',0)")
-        self.db.execute("INSERT INTO devices(player_id,key_id,public_key) VALUES('p','key',?)", (b'test',))
+        self.db.execute("INSERT INTO devices(player_id,key_id,public_key) VALUES('p','key',?)", (bytes(91),))
     def tearDown(self):
         self.db.close()
     def submit(self, seq=0, old=0, counter=1, elapsed=1000, taps=100, now=300000):

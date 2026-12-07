@@ -8,7 +8,7 @@ class ChallengeTests(unittest.TestCase):
   for p in sorted((Path(__file__).resolve().parents[1]/'migrations').glob('*.sql')):
    self.db.executescript(p.read_text())
   self.db.execute("INSERT INTO players(player_id,last_sync_ms) VALUES('p',0)")
-  self.db.execute("INSERT INTO devices(player_id,key_id,public_key) VALUES('p','key',?)",(b'key',))
+  self.db.execute("INSERT INTO devices(player_id,key_id,public_key) VALUES('p','key',?)",(bytes(91),))
   self.db.execute("INSERT INTO sync_challenges VALUES('p','key',?,300000,420000)",('a'*64,))
  def tearDown(self): self.db.close()
  def submit(self,nonce='a'*64,now=300001):
