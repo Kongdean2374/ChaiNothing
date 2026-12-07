@@ -6,11 +6,13 @@ struct LocalStore {
     enum StoreError: Error { case keychain(OSStatus), invalidData, missingKey }
     private struct Envelope: Codable { let payload: Data; let mac: Data }
     private let service = "cc.chaihome.nothing.local-state"
+    private let account: String
+    init(account: String = "play-v1") { self.account = account }
     private var url: URL {
         get throws {
             let directory = try FileManager.default.url(for: .applicationSupportDirectory,
                 in: .userDomainMask, appropriateFor: nil, create: true)
-            return directory.appendingPathComponent("play-v1.json")
+            return directory.appendingPathComponent(account + ".json")
         }
     }
 
@@ -18,7 +20,7 @@ struct LocalStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: "play-v1",
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -35,7 +37,7 @@ struct LocalStore {
         let attributes: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: "play-v1",
+            kSecAttrAccount as String: account,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
             kSecValueData as String: data
         ]
@@ -45,29 +47,35 @@ struct LocalStore {
         return generated
     }
 
-    func load() throws -> PlayState {
+    func loadValue<T: Decodable>(_ type: T.Type, defaultValue: T) throws -> T {
         let path = try url
         let bytes: Data
         do { bytes = try Data(contentsOf: path) }
         catch let error as NSError where error.domain == NSCocoaErrorDomain &&
             error.code == NSFileReadNoSuchFileError {
-            return PlayState()
+            return defaultValue
         }
         let envelope = try JSONDecoder().decode(Envelope.self, from: bytes)
         let secret = try key(create: false)
         guard HMAC<SHA256>.isValidAuthenticationCode(envelope.mac,
             authenticating: envelope.payload, using: secret) else { throw StoreError.invalidData }
-        let state = try JSONDecoder().decode(PlayState.self, from: envelope.payload)
-        guard state.isValid else { throw StoreError.invalidData }
-        return state
+        return try JSONDecoder().decode(type, from: envelope.payload)
     }
 
-    func save(_ state: PlayState) throws {
-        guard state.isValid else { throw StoreError.invalidData }
+    func saveValue<T: Encodable>(_ state: T) throws {
         let secret = try key(create: true)
         let payload = try JSONEncoder().encode(state)
         let mac = Data(HMAC<SHA256>.authenticationCode(for: payload, using: secret))
         let bytes = try JSONEncoder().encode(Envelope(payload: payload, mac: mac))
         try bytes.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+    func load() throws -> PlayState {
+        let state = try loadValue(PlayState.self, defaultValue: PlayState())
+        guard state.isValid else { throw StoreError.invalidData }
+        return state
+    }
+    func save(_ state: PlayState) throws {
+        guard state.isValid else { throw StoreError.invalidData }
+        try saveValue(state)
     }
 }

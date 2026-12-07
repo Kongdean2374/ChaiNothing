@@ -97,6 +97,10 @@ struct ContentView: View {
     @AppStorage("haptics") private var haptics = true
     @AppStorage("keepAwake") private var keepAwake = false
     @StateObject private var gameCenter = GameCenterAccess()
+    @StateObject private var commerce = CommerceModel()
+    @AppStorage("nothingPlusColor") private var selectedColor = "white"
+    @AppStorage("nothingPlusFont") private var selectedFont = "mono"
+    @State private var showStore = false
     @State private var settings = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -109,6 +113,25 @@ struct ContentView: View {
         return taiwanese ? traditional : simplified
     }
 
+    private var displayColor: Color {
+        guard commerce.plusActive else { return .white }
+        switch selectedColor {
+        case "mint": return .mint
+        case "cyan": return .cyan
+        case "orange": return .orange
+        case "pink": return .pink
+        default: return .white
+        }
+    }
+    private var displayFont: Font.Design {
+        guard commerce.plusActive else { return .monospaced }
+        switch selectedFont {
+        case "rounded": return .rounded
+        case "serif": return .serif
+        case "system": return .default
+        default: return .monospaced
+        }
+    }
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -116,10 +139,10 @@ struct ContentView: View {
                 VStack(spacing: 8) {
                     Text(tr("你浪費的時間", "你浪费的时间", "Time wasted"))
                         .foregroundStyle(.gray)
-                    Text(model.displayTime).font(.system(.largeTitle, design: .monospaced)).monospacedDigit()
+                    Text(model.displayTime).font(.system(.largeTitle, design: displayFont)).monospacedDigit()
                 }
                 VStack(spacing: 8) {
-                    Text(tr("戳戳。", "戳戳。", "Poke.")).font(.title2)
+                    Text(tr("戳戳。", "戳戳。", "Poke.")).font(.system(.title2, design: displayFont))
                     if model.didPoke {
                         Text(tr("你戳了一下。", "你戳了一下。", "You poked.")).foregroundStyle(.gray)
                     }
@@ -127,8 +150,22 @@ struct ContentView: View {
                 }
                 VStack(spacing: 8) {
                     Text(tr("你浪費的金錢", "你浪费的钱", "Money wasted")).foregroundStyle(.gray)
-                    Text("—").font(.title2)
-                    Text(tr("尚未接入商店", "尚未接入商店", "Store not connected")).font(.caption).foregroundStyle(.gray)
+                    if commerce.ledgerIssue {
+                        Text("—").font(.title2)
+                        Text(commerceText("消費紀錄無法驗證", "Spending record unavailable")).font(.caption).foregroundStyle(.orange)
+                    } else {
+                        let live = commerce.formattedTotals(production: true)
+                        let test = commerce.formattedTotals(production: false)
+                        Text(live.isEmpty ? (commerce.checked ? "0" : "—") : live.joined(separator: " · "))
+                            .font(.system(.title2, design: displayFont)).minimumScaleFactor(0.5)
+                        if commerce.ledger.missingAmount(production: true) {
+                            Text(commerceText("部分交易金額未知", "Some transaction amounts unknown")).font(.caption).foregroundStyle(.gray)
+                        }
+                        if !test.isEmpty {
+                            Text(commerceText("測試交易：", "Test purchases: ") + test.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.gray)
+                        }
+                    }
                 }
                 if model.storageIssue {
                     Text(tr("存檔暫時無法驗證或保存。", "存档暂时无法验证或保存。", "Save unavailable or unverified."))
@@ -136,7 +173,7 @@ struct ContentView: View {
                 }
             }
             .padding()
-            .foregroundStyle(.white)
+            .foregroundStyle(displayColor)
             .allowsHitTesting(false)
             TouchSurface { model.poke($0, haptics: haptics) }
                 .accessibilityLabel(Text(tr("戳戳", "戳戳", "Poke")))
@@ -152,6 +189,10 @@ struct ContentView: View {
                         Text(name).font(.caption).lineLimit(1)
                     }
                     Spacer()
+                    Button { showStore = true } label: {
+                        Image(systemName: "cart").font(.title3).padding(14)
+                    }
+                    .accessibilityLabel(Text(commerceText("商店", "Store")))
                     Button { settings = true } label: {
                         Image(systemName: "gearshape").font(.title3).padding(14)
                     }
@@ -163,7 +204,15 @@ struct ContentView: View {
             .padding(.horizontal, 8)
         }
         .preferredColorScheme(.dark)
-        .onAppear { gameCenter.start() }
+        .onAppear { gameCenter.start(); commerce.start() }
+        .task { await commerce.refresh() }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { break }
+                if scenePhase == .active { await commerce.refreshEntitlements() }
+            }
+        }
+        .sheet(isPresented: $showStore) { CommerceView(model: commerce) }
         .alert(tr("Game Center 無法使用", "Game Center 无法使用", "Game Center unavailable"), isPresented: Binding(
             get: { gameCenter.showError },
             set: { if !$0 { gameCenter.dismissError() } }
@@ -177,6 +226,26 @@ struct ContentView: View {
                 Form {
                     Toggle(tr("震動回饋", "震动反馈", "Haptics"), isOn: $haptics)
                     Toggle(tr("防止自動鎖定", "防止自动锁定", "Keep screen awake"), isOn: $keepAwake)
+                    Section("Nothing+") {
+                        if commerce.plusActive {
+                            Picker(commerceText("文字色彩", "Text color"), selection: $selectedColor) {
+                                Text(commerceText("白色", "White")).tag("white")
+                                Text(commerceText("薄荷綠", "Mint")).tag("mint")
+                                Text(commerceText("青色", "Cyan")).tag("cyan")
+                                Text(commerceText("橘色", "Orange")).tag("orange")
+                                Text(commerceText("粉色", "Pink")).tag("pink")
+                            }
+                            Picker(commerceText("字型", "Font"), selection: $selectedFont) {
+                                Text(commerceText("等寬", "Monospaced")).tag("mono")
+                                Text(commerceText("圓體", "Rounded")).tag("rounded")
+                                Text(commerceText("襯線", "Serif")).tag("serif")
+                                Text(commerceText("系統", "System")).tag("system")
+                            }
+                        } else {
+                            Text(commerceText("Nothing+ 可解鎖色彩及字型。請由商店購買或恢復購買。", "Nothing+ unlocks colors and fonts. Purchase or restore in the store."))
+                                .font(.footnote)
+                        }
+                    }
                     Text("Nothing. 1.0.0").foregroundStyle(.secondary)
                 }
                 .navigationTitle(tr("設定", "设置", "Settings"))
@@ -187,6 +256,7 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             model.setActive(phase == .active)
+            if phase == .active { Task { await commerce.refresh() } }
             UIApplication.shared.isIdleTimerDisabled = phase == .active && keepAwake
         }
         .onChange(of: keepAwake) { _, value in
