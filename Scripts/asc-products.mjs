@@ -67,7 +67,7 @@ async function main(){
  }
  for(const s of subscriptions){
  const matches=existingSubs.filter(x=>x.attributes?.productId===s.id);
- if(matches.length>1||matches.some(x=>x.attributes?.subscriptionPeriod&&x.attributes.subscriptionPeriod!==s.period&&x.attributes?.state!=='MISSING_METADATA'))throw Error('Conflicting subscription '+s.id);
+ if(matches.length>1||matches.some(x=>x.attributes?.subscriptionPeriod&&x.attributes.subscriptionPeriod!==s.period&&!['MISSING_METADATA','READY_TO_SUBMIT','DEVELOPER_ACTION_NEEDED'].includes(x.attributes?.state)))throw Error('Conflicting subscription '+s.id);
  }
  for(const p of products)await attempt(p.id,async()=>{
  let item=purchases.find(x=>x.attributes?.productId===p.id);
@@ -87,17 +87,35 @@ async function main(){
  if(!sub&&group&&mode==='draft')sub=(await api('POST','/v1/subscriptions',body('subscriptions',{name:s.name,productId:s.id},{group:rel('subscriptionGroups',group.id)}))).data;
  if(!sub)return;
  const id=enc(sub.id);
- if(mode==='draft'&&(sub.attributes?.subscriptionPeriod!==s.period||sub.attributes?.groupLevel!==1)){
+ if(mode==='draft'){
   await attempt(s.id+' period/level',async()=>{
-   if(existingSubs.some(x=>x.id===sub.id)&&sub.attributes?.state&&!['MISSING_METADATA','DEVELOPER_ACTION_NEEDED'].includes(sub.attributes.state))throw Error('Existing subscription is not an editable draft');
-   const updated=(await api('PATCH','/v1/subscriptions/'+id,{data:{type:'subscriptions',id:sub.id,attributes:{subscriptionPeriod:s.period,groupLevel:1}}})).data;
-   if(updated?.attributes?.subscriptionPeriod!==s.period)throw Error('Subscription period not confirmed');
-   report(s.id+' period verified '+s.period);
+   if(existingSubs.some(x=>x.id===sub.id)&&sub.attributes?.state&&!['MISSING_METADATA','READY_TO_SUBMIT','DEVELOPER_ACTION_NEEDED'].includes(sub.attributes.state))throw Error('Existing subscription is not an editable draft');
+   const current=(await api('GET','/v1/subscriptions/'+id)).data;
+   report(s.id+' current period '+(current.attributes?.subscriptionPeriod||'unset')+'; level '+(current.attributes?.groupLevel??'unset'));
+   if(!['MISSING_METADATA','READY_TO_SUBMIT','DEVELOPER_ACTION_NEEDED'].includes(current.attributes?.state))throw Error('Subscription is not an editable draft');
+   for(const [field,value] of Object.entries({subscriptionPeriod:s.period,groupLevel:1})){
+    if(current.attributes?.[field]===value)continue;
+    await attempt(s.id+' '+field,async()=>{
+     await api('PATCH','/v1/subscriptions/'+id,{data:{type:'subscriptions',id:sub.id,attributes:{[field]:value}}});
+     const verified=(await api('GET','/v1/subscriptions/'+id)).data;
+     if(verified.attributes?.[field]!==value)throw Error('Readback mismatch');
+     report(s.id+' '+field+' verified '+value);
+    });
+   }
   });
  }
  if(mode==='draft')await attempt(s.id+' localization',()=>versionLocs('/v1/subscriptions/'+id,'subscriptions','subscription',sub.id,'subscriptionVersions','subscriptionLocalizations',[{locale:'zh-Hant',name:s.zhName,description:'訂閱期間解鎖色彩及字型自訂。'},{locale:'en-US',name:s.enName,description:'Customize colors and fonts while subscribed.'}]));
  await attempt(s.id+' price lookup',async()=>report(s.id+' '+await pricePoints('/v1/subscriptions/'+id+'/pricePoints?filter%5Bterritory%5D=TWN&limit=200',s.price)));
  });
+ if(mode==='draft'){
+ const actual=await list('/v1/apps/'+enc(app)+'/inAppPurchasesV2?limit=100');
+ const actualSubs=group?await list('/v1/subscriptionGroups/'+enc(group.id)+'/subscriptions?limit=100'):[];
+ let n=0;
+ for(const p of products)if(actual.some(x=>x.attributes?.productId===p.id&&x.attributes?.inAppPurchaseType===p.type))n++;
+ for(const p of subscriptions){const x=actualSubs.find(x=>x.attributes?.productId===p.id);if(x?.attributes?.subscriptionPeriod===p.period&&x?.attributes?.groupLevel===1){n++;report(p.id+' final duration and level verified');}else errors.push(p.id+' final duration/level mismatch');}
+ report('Verified product definitions '+n+'/8');
+ if(n!==8)errors.push('Product definitions incomplete');
+ }
  report('No pricing, availability, review submission or live sale changes made.');
  if(process.env.GITHUB_STEP_SUMMARY){const {appendFile}=await import('node:fs/promises');await appendFile(process.env.GITHUB_STEP_SUMMARY,'# ChaiNothing IAP '+mode+'\n\n'+[...summary,...errors.map(s=>'ERROR: '+s)].map(s=>'- '+s).join('\n')+'\n');}
  if(errors.length)throw Error(errors.length+' issue(s); see summary');
