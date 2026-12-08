@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verify the exported IPA is the intended app before any upload."""
-import pathlib, plistlib, subprocess, sys, tempfile, zipfile
+import pathlib, plistlib, subprocess, sys, tempfile, zipfile, runpy
 directory, team, build = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 ipas = list(directory.glob("*.ipa"))
 if len(ipas) != 1:
@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
     info = plistlib.loads((app / "Info.plist").read_bytes())
     if info.get("CFBundleIdentifier") != "cc.chaihome.nothing" or str(info.get("CFBundleVersion")) != build:
         raise SystemExit("Bundle identifier or build number mismatch")
+    runpy.run_path(str(pathlib.Path(__file__).with_name("validate-app-info.py")))["validate"](info)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
     ent = plistlib.loads(subprocess.check_output(["codesign", "-d", "--entitlements", ":-", str(app)], stderr=subprocess.DEVNULL))
     if ent.get("application-identifier") != team + ".cc.chaihome.nothing" or ent.get("com.apple.developer.team-identifier") != team:

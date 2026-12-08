@@ -2,9 +2,9 @@ name: iOS CI
 on:
   push:
     branches: [main]
-    paths: ['iOS/**', 'Tests/**', 'Signing/**', 'Scripts/generate-app-icon.py', 'project.yml', '.github/workflows/ios-ci.yml']
+    paths: ['iOS/**', 'Tests/**', 'Signing/**', 'Scripts/generate-app-icon.py', 'Scripts/validate-app-info.py', 'Scripts/upload-testflight.py', 'Scripts/test-release-validation.py', 'Scripts/validate-release-ipa.py', 'project.yml', '.github/workflows/ios-ci.yml']
   pull_request:
-    paths: ['iOS/**', 'Tests/**', 'Signing/**', 'Scripts/generate-app-icon.py', 'project.yml', '.github/workflows/ios-ci.yml']
+    paths: ['iOS/**', 'Tests/**', 'Signing/**', 'Scripts/generate-app-icon.py', 'Scripts/validate-app-info.py', 'Scripts/upload-testflight.py', 'Scripts/test-release-validation.py', 'Scripts/validate-release-ipa.py', 'project.yml', '.github/workflows/ios-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,6 +48,10 @@ jobs:
           set -o pipefail
           xcodebuild -project ChaiNothing.xcodeproj -scheme ChaiNothing -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO build
+      - name: Test release validation guards
+        run: python3 Scripts/test-release-validation.py
+      - name: Validate built device metadata
+        run: python3 Scripts/validate-app-info.py device-build/Build/Products/Release-iphoneos/ChaiNothing.app/Info.plist
       - name: Package unsigned simulator app
         if: success()
         run: ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/ChaiNothing.app ChaiNothing-simulator.zip

@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Validate compiled Info.plist, not merely the Xcode project settings."""
+import plistlib, sys
+from pathlib import Path
+PHONE = {"UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"}
+PAD = PHONE | {"UIInterfaceOrientationPortraitUpsideDown"}
+def validate(info):
+    if info.get("CFBundleIdentifier") != "cc.chaihome.nothing":
+        raise ValueError("Unexpected bundle identifier")
+    if set(info.get("UIDeviceFamily", [])) != {1, 2}:
+        raise ValueError("Expected iPhone and iPad support")
+    for key, required in [("UISupportedInterfaceOrientations", PAD), ("UISupportedInterfaceOrientations~iphone", PHONE), ("UISupportedInterfaceOrientations~ipad", PAD)]:
+        # Xcode may capitalize the idiom suffix; accept either actual plist spelling.
+        # A device-specific key overrides the unqualified key.
+        lookup = {k.lower(): v for k,v in info.items()}
+        values = lookup.get(key.lower(), info.get("UISupportedInterfaceOrientations"))
+        if not isinstance(values, list) or not required.issubset(values):
+            raise ValueError("Missing supported orientations: " + key)
+    if info.get("UIRequiresFullScreen") is True:
+        raise ValueError("Do not disable iPad multitasking to bypass orientation requirements")
+def main():
+    validate(plistlib.loads(Path(sys.argv[1]).read_bytes()))
+    print("Compiled iPhone/iPad orientation metadata verified")
+if __name__ == "__main__":
+    main()

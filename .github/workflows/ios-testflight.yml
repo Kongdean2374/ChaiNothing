@@ -84,7 +84,7 @@ jobs:
             [[ ! -e "$uploadkey" ]] || { echo "Upload key path unexpectedly exists"; exit 1; }
             cp "$key" "$uploadkey"
             trap 'rm -f "$key" "$uploadkey"' EXIT
-            xcrun altool --upload-app -f "$RUNNER_TEMP/chainothing-export/ChaiNothing.ipa" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+            python3 Scripts/upload-testflight.py --upload-app -f "$RUNNER_TEMP/chainothing-export/ChaiNothing.ipa" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
           fi
       - name: Upload signed IPA artifact
         if: success() && inputs.mode != 'unsigned'
