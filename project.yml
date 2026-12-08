@@ -1,5 +1,6 @@
 name: ChaiNothing
 options:
+  developmentLanguage: zh-Hant
   deploymentTarget:
     iOS: "18.0"
 settings:

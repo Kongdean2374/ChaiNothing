@@ -115,15 +115,6 @@ struct ContentView: View {
     @State private var settings = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private var taiwanese: Bool {
-        let identifier = Locale.current.identifier.lowercased()
-        return identifier.contains("hant") || identifier.contains("_tw") || identifier.contains("_hk") || identifier.contains("_mo")
-    }
-    private func tr(_ traditional: String, _ simplified: String, _ english: String) -> String {
-        guard Locale.current.language.languageCode?.identifier == "zh" else { return english }
-        return taiwanese ? traditional : simplified
-    }
-
     private var displayColor: Color {
         guard commerce.plusActive else { return .white }
         switch selectedColor {
@@ -148,19 +139,19 @@ struct ContentView: View {
             Color.black.ignoresSafeArea()
             VStack(spacing: 32) {
                 VStack(spacing: 8) {
-                    Text(tr("你浪費的時間", "你浪费的时间", "Time wasted"))
+                    Text(commerceText("你浪費的時間", "Time wasted"))
                         .foregroundStyle(.gray)
                     Text(model.displayTime).font(.system(.largeTitle, design: displayFont)).monospacedDigit()
                 }
                 VStack(spacing: 8) {
-                    Text(tr("戳戳。", "戳戳。", "Poke.")).font(.system(.title2, design: displayFont))
+                    Text(commerceText("戳戳。", "Poke.")).font(.system(.title2, design: displayFont))
                     if model.didPoke {
-                        Text(tr("你戳了一下。", "你戳了一下。", "You poked.")).foregroundStyle(.gray)
+                        Text(commerceText("你戳了一下。", "You poked.")).foregroundStyle(.gray)
                     }
                     Text(model.state.taps.formatted()).monospacedDigit().foregroundStyle(.gray)
                 }
                 VStack(spacing: 8) {
-                    Text(tr("你浪費的金錢", "你浪费的钱", "Money wasted")).foregroundStyle(.gray)
+                    Text(commerceText("你浪費的金錢", "Money wasted")).foregroundStyle(.gray)
                     if commerce.ledgerIssue {
                         Text("—").font(.title2)
                         Text(commerceText("消費紀錄無法驗證", "Spending record unavailable")).font(.caption).foregroundStyle(.orange)
@@ -179,7 +170,7 @@ struct ContentView: View {
                     }
                 }
                 if model.storageIssue {
-                    Text(tr("存檔暫時無法驗證或保存。", "存档暂时无法验证或保存。", "Save unavailable or unverified."))
+                    Text(commerceText("存檔暫時無法驗證或保存。", "Save unavailable or unverified."))
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
@@ -187,7 +178,7 @@ struct ContentView: View {
             .foregroundStyle(displayColor)
             .allowsHitTesting(false)
             TouchSurface { model.poke($0, haptics: haptics) }
-                .accessibilityLabel(Text(tr("戳戳", "戳戳", "Poke")))
+                .accessibilityLabel(Text(commerceText("戳戳", "Poke")))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { model.poke(1, haptics: haptics) }
             VStack {
@@ -195,7 +186,7 @@ struct ContentView: View {
                     Button { showAchievements = true } label: {
                         Image(systemName: "trophy").font(.title3).padding(14)
                     }
-                    .accessibilityLabel(Text(tr("排行榜與成就", "排行榜与成就", "Leaderboards and achievements")))
+                    .accessibilityLabel(Text(commerceText("排行榜與成就", "Leaderboards and achievements")))
                     if let name = gameCenter.displayName {
                         Text(name).font(.caption).lineLimit(1)
                     }
@@ -207,7 +198,7 @@ struct ContentView: View {
                     Button { settings = true } label: {
                         Image(systemName: "gearshape").font(.title3).padding(14)
                     }
-                    .accessibilityLabel(Text(tr("設定", "设置", "Settings")))
+                    .accessibilityLabel(Text(commerceText("設定", "Settings")))
                 }
                 Spacer()
             }
@@ -234,19 +225,19 @@ struct ContentView: View {
                 showAchievements = false
             }
         }
-        .alert(tr("Game Center 無法使用", "Game Center 无法使用", "Game Center unavailable"), isPresented: Binding(
+        .alert(commerceText("Game Center 無法使用", "Game Center unavailable"), isPresented: Binding(
             get: { gameCenter.showError },
             set: { if !$0 { gameCenter.dismissError() } }
         )) {
-            Button("OK") { gameCenter.dismissError() }
+            Button(commerceText("確定", "OK")) { gameCenter.dismissError() }
         } message: {
-            Text(tr("請確認網路連線與 Game Center 登入。", "请确认网络连接与 Game Center 登录。", "Check your connection and Game Center sign-in."))
+            Text(commerceText("請確認網路連線與 Game Center 登入。", "Check your connection and Game Center sign-in."))
         }
         .sheet(isPresented: $settings) {
             NavigationStack {
                 Form {
-                    Toggle(tr("震動回饋", "震动反馈", "Haptics"), isOn: $haptics)
-                    Toggle(tr("防止自動鎖定", "防止自动锁定", "Keep screen awake"), isOn: $keepAwake)
+                    Toggle(commerceText("震動回饋", "Haptics"), isOn: $haptics)
+                    Toggle(commerceText("防止自動鎖定", "Keep screen awake"), isOn: $keepAwake)
                     Section("Nothing+") {
                         if commerce.plusActive {
                             Picker(commerceText("文字色彩", "Text color"), selection: $selectedColor) {
@@ -267,11 +258,11 @@ struct ContentView: View {
                                 .font(.footnote)
                         }
                     }
-                    Text("Nothing. 1.0.0").foregroundStyle(.secondary)
+                    Text("Nothing. " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")).foregroundStyle(.secondary)
                 }
-                .navigationTitle(tr("設定", "设置", "Settings"))
+                .navigationTitle(commerceText("設定", "Settings"))
                 .toolbar { ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("完成", "完成", "Done")) { settings = false }
+                    Button(commerceText("完成", "Done")) { settings = false }
                 }}
             }
         }

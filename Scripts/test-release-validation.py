@@ -1,4 +1,4 @@
-import importlib.util, pathlib, unittest
+import importlib.util, pathlib, unittest, struct, zlib, tempfile
 root=pathlib.Path(__file__).resolve().parent
 def load(name):
     spec=importlib.util.spec_from_file_location(name,root/(name+".py"))
@@ -17,4 +17,25 @@ class ReleaseMetadata(unittest.TestCase):
         self.assertFalse(upload.accepted(0,"UPLOAD SUCCEEDED\nERROR: rejected"))
         self.assertFalse(upload.accepted(1,"UPLOAD SUCCEEDED"))
         self.assertFalse(upload.accepted(0,""))
+    def test_icon_is_opaque_pure_black(self):
+        icon = load("generate-app-icon").png_bytes()
+        self.assertEqual(icon[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">IIBBBBB", icon[16:29]), (1024,1024,8,2,0,0,0))
+        pos = 8
+        payload = b""
+        while pos < len(icon):
+            n = struct.unpack(">I", icon[pos:pos+4])[0]
+            tag = icon[pos+4:pos+8]
+            if tag == b"IDAT": payload += icon[pos+8:pos+8+n]
+            pos += n + 12
+        self.assertEqual(zlib.decompress(payload), bytes(1024*(1+3*1024)))
+    def test_native_languages_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = pathlib.Path(tmp)
+            with self.assertRaises(ValueError): info.validate_bundle(app)
+            for lang in ("zh-Hant", "en"):
+                folder = app / (lang + ".lproj")
+                folder.mkdir()
+                (folder / "Localizable.strings").write_text('"test" = "test";')
+            info.validate_bundle(app)
 if __name__=="__main__": unittest.main()

@@ -3,10 +3,6 @@ import StoreKit
 import SwiftUI
 import Combine
 
-func commerceText(_ zh: String, _ en: String) -> String {
-    Locale.current.language.languageCode?.identifier == "zh" ? zh : en
-}
-
 @MainActor
 final class CommerceModel: ObservableObject {
     @Published private(set) var products: [String: Product] = [:]

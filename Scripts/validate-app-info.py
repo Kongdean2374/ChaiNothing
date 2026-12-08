@@ -18,8 +18,15 @@ def validate(info):
             raise ValueError("Missing supported orientations: " + key)
     if info.get("UIRequiresFullScreen") is True:
         raise ValueError("Do not disable iPad multitasking to bypass orientation requirements")
+def validate_bundle(app):
+    for language in ("zh-Hant", "en"):
+        resource = app / (language + ".lproj") / "Localizable.strings"
+        if not resource.is_file() or not resource.stat().st_size:
+            raise ValueError("Missing native language resources: " + language)
 def main():
-    validate(plistlib.loads(Path(sys.argv[1]).read_bytes()))
-    print("Compiled iPhone/iPad orientation metadata verified")
+    path = Path(sys.argv[1])
+    validate(plistlib.loads(path.read_bytes()))
+    validate_bundle(path.parent)
+    print("Compiled iPhone/iPad orientation metadata and native language resources verified")
 if __name__ == "__main__":
     main()
