@@ -19,7 +19,20 @@ export async function commitVerifiedBatch(db, identity, assertion, batch, now, n
     lastSyncMs:row.last_sync_ms, version:row.version, status:row.status
   };
   const plan = planSync(player, batch, now);
-  if (!plan.ok) return plan;
+  if (!plan.ok) {
+    // Only an authenticated, freshly signed batch with a valid one-time
+    // challenge may move a player into review. Invalid proofs never get here.
+    if (plan.code!=='review' && plan.code!=='time_outside_window') return plan;
+    const reason=plan.code==='review'?'clock_anomaly':'time_outside_window';
+    try {
+      await db.prepare('INSERT INTO review_commands VALUES(?,?,?,?,?,?,?,?,?)')
+        .bind(identity.playerId,assertion.keyId,nonce,row.sequence,row.version,row.assertion_counter,assertion.counter,reason,now).run();
+      return {ok:false,code:'review'};
+    } catch(error) {
+      if(String(error).includes('moderation_conflict')) return {ok:false,code:'sync_conflict'};
+      throw error;
+    }
+  }
   // A single SQL statement invokes a transactional trigger. The trigger
   // rechecks sequence, status, device counter and budget against current rows.
   try {

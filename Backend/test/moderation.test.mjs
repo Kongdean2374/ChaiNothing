@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {moderationBytes,verifyModerationCommand,makeModerationService} from '../src/moderation.mjs';
+const scope='cc.chaihome.nothing:development', now=1700000000000;
+const command={playerId:'fixture',expectedVersion:3,expectedStatus:'banned',action:'clear_ban',issuedMs:now-1000,expiresMs:now+1000};
+test('developer command signature binds scope, player, status, version and expiry',async()=>{
+ const k=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const sig=new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},k.privateKey,moderationBytes(command,scope)));
+ const context={scope,publicKey:k.publicKey,now};
+ assert.equal(await verifyModerationCommand(command,sig,context),true);
+ for(const c of [{...command,playerId:'other'},{...command,expectedVersion:4},{...command,expectedStatus:'review',action:'clear_review'}])assert.equal(await verifyModerationCommand(c,sig,context),false);
+ assert.equal(await verifyModerationCommand(command,sig,{...context,scope:'cc.chaihome.nothing:production'}),false);
+ assert.equal(await verifyModerationCommand(command,sig,{...context,now:command.expiresMs}),false);
+ let calls=0;
+ const db={prepare(){calls++;return {bind(){return {run:async()=>{}};}};}};
+ const s=makeModerationService({db,scope,publicKey:k.publicKey,now:()=>now});
+ assert.deepEqual(await s.apply(command,new Uint8Array(64)),{ok:false,code:'unauthorized'});
+ assert.equal(calls,0);
+ assert.deepEqual(await s.apply(command,sig),{ok:true});
+ assert.equal(calls,1);
+});

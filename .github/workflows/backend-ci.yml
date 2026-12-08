@@ -51,3 +51,5 @@ jobs:
         run: python3 Backend/test/enrollment_sql.py
       - name: Test optional enrollment transactions
         run: python3 Backend/test/enrollment_flow_sql.py
+      - name: Test competition moderation and replay safety
+        run: python3 Backend/test/moderation_sql.py
