@@ -43,6 +43,11 @@ jobs:
           xcodebuild -project ChaiNothing.xcodeproj -scheme ChaiNothing -configuration Debug \
             -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}' \
             -derivedDataPath build -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+      - name: Compile Release for physical iPhone architecture (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project ChaiNothing.xcodeproj -scheme ChaiNothing -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO build
       - name: Package unsigned simulator app
         if: success()
         run: ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/ChaiNothing.app ChaiNothing-simulator.zip

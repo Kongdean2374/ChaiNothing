@@ -85,6 +85,15 @@ final class PlayModel: ObservableObject {
         catch { storageIssue = true }
     }
 
+    // Internal competitive sync snapshot; never invoked for guest play.
+    func persistedCompetitionSnapshot() throws -> PlayState {
+        guard loaded else { throw LocalStore.StoreError.invalidData }
+        sample()
+        try store.save(engine.state)
+        storageIssue = false
+        return engine.state
+    }
+
     var displayTime: String {
         let s = state.seconds
         return String(format: "%02lld:%02lld:%02lld", s / 3600, (s / 60) % 60, s % 60)
