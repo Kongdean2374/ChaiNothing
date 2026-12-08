@@ -21,22 +21,30 @@ export async function publishPlayer({player,verifiedGamePlayerId,config,token,se
     !verifiedGamePlayerId || typeof verifiedGamePlayerId!=='string' || !token) return {ok:false,code:'disabled'};
  const plan=publicationPlan(player);
  if(!plan) return {ok:false,code:'restricted'};
- const jobs=[
- ...plan.scores.map(s=>({type:'gameCenterLeaderboardEntrySubmissions',id:s.id,value:{score:String(s.score)}})),
- ...plan.achievements.map(a=>({type:'gameCenterPlayerAchievementSubmissions',id:a.id,value:{percentageAchieved:a.percentageAchieved}}))
- ];
- for(const job of jobs) {
-   let response;
-   try {
-     response=await send(origin+'/v1/'+job.type,{method:'POST',redirect:'error',
-       headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-       body:JSON.stringify({data:{type:job.type,attributes:{...job.value,scopedPlayerId:verifiedGamePlayerId,
-          bundleId:config.bundleId,vendorIdentifier:job.id,preReleased:config.preReleased}}}),
-       signal:AbortSignal.timeout(10000)});
-   } catch {return {ok:false,code:'transport'};}
-   if(response.status!==201) return {ok:false,code:'apple_rejected',status:response.status};
+ const jobs=publicationJobs(plan);
+ for(const job of jobs){
+  const result=await submitAppleJob({job,verifiedGamePlayerId,config,token,send});
+  if(!result.ok)return result;
  }
  // Caller must serialize publication per player and CAS published_version.
  // No success checkpoint on partial failure; exact totals can be retried.
  return {ok:true,version:player.version,requests:jobs.length};
+}
+
+export function publicationJobs(plan){
+ return [
+ ...plan.scores.map(s=>({type:'gameCenterLeaderboardEntrySubmissions',id:s.id,value:{score:String(s.score)}})),
+ ...plan.achievements.map(a=>({type:'gameCenterPlayerAchievementSubmissions',id:a.id,value:{percentageAchieved:a.percentageAchieved}}))
+ ];
+}
+export async function submitAppleJob({job,verifiedGamePlayerId,config,token,send=fetch}){
+ if(config?.enabled!==true||config.bundleId!=='cc.chaihome.nothing'||typeof config.preReleased!=='boolean'||!verifiedGamePlayerId||!token||
+ !['gameCenterLeaderboardEntrySubmissions','gameCenterPlayerAchievementSubmissions'].includes(job?.type))return {ok:false,code:'disabled'};
+ try{
+  const response=await send(origin+'/v1/'+job.type,{method:'POST',redirect:'error',
+   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+   body:JSON.stringify({data:{type:job.type,attributes:{...job.value,scopedPlayerId:verifiedGamePlayerId,bundleId:config.bundleId,vendorIdentifier:job.id,preReleased:config.preReleased}}}),
+   signal:AbortSignal.timeout(10000)});
+  return response.status===201?{ok:true}:{ok:false,code:'apple_rejected',status:response.status};
+ }catch{return {ok:false,code:'transport'};}
 }
