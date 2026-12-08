@@ -25,3 +25,4 @@ ChaiNothing.xcodeproj/
 .wrangler/
 node_modules/
 .DS_Store
+/iOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png

@@ -2,9 +2,9 @@ name: iOS CI
 on:
   push:
     branches: [main]
-    paths: ['iOS/**', 'Tests/**', 'project.yml', '.github/workflows/ios-ci.yml']
+    paths: ['iOS/**', 'Tests/**', 'Signing/**', 'Scripts/generate-app-icon.py', 'project.yml', '.github/workflows/ios-ci.yml']
   pull_request:
-    paths: ['iOS/**', 'Tests/**', 'project.yml', '.github/workflows/ios-ci.yml']
+    paths: ['iOS/**', 'Tests/**', 'Signing/**', 'Scripts/generate-app-icon.py', 'project.yml', '.github/workflows/ios-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,7 @@ jobs:
       - name: Generate Xcode project
         run: |
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          python3 Scripts/generate-app-icon.py
           xcodegen generate --spec project.yml
           xcodebuild -version
       - name: Select simulator

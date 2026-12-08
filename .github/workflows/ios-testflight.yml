@@ -1,0 +1,96 @@
+name: iOS TestFlight
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "unsigned = device compilation only; export = Apple signing; upload = TestFlight build upload"
+        type: choice
+        options: [unsigned, export, upload]
+        default: unsigned
+        required: true
+      team_id:
+        description: "Apple Developer Team ID (10 characters; needed for export/upload)"
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: chainothing-testflight
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      MODE: ${{ inputs.mode }}
+      TEAM_ID: ${{ inputs.team_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate release project
+        run: |
+          set -euo pipefail
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          python3 Scripts/generate-app-icon.py
+          xcodegen generate --spec project.yml
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Compile device release without credentials
+        if: inputs.mode == 'unsigned'
+        run: |
+          set -euo pipefail
+          xcodebuild -project ChaiNothing.xcodeproj -scheme ChaiNothing -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/ChaiNothing.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" archive
+      - name: Archive and export using Apple automatic signing
+        if: inputs.mode != 'unsigned'
+        env:
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "A valid Apple Developer Team ID is required"; exit 1; }
+          [[ "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "Invalid or missing ASC_KEY_ID"; exit 1; }
+          [[ "$ASC_ISSUER_ID" =~ ^[a-fA-F0-9-]{36}$ ]] || { echo "Invalid or missing ASC_ISSUER_ID"; exit 1; }
+          umask 077
+          key="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          trap 'rm -f "$key"' EXIT
+          python3 - "$key" <<'PY'
+          import os,sys,pathlib
+          raw=os.environ.get("ASC_PRIVATE_KEY","").replace("\\n","\n").strip()
+          if not raw.startswith("-----BEGIN PRIVATE KEY-----") or not raw.endswith("-----END PRIVATE KEY-----"):
+              raise SystemExit("ASC_PRIVATE_KEY must contain the PEM private key")
+          pathlib.Path(sys.argv[1]).write_text(raw+"\n")
+          PY
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -project ChaiNothing.xcodeproj -scheme ChaiNothing -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/ChaiNothing.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            "${auth[@]}" archive
+          python3 - <<'PY'
+          import os,plistlib,pathlib
+          opts={"method":"app-store-connect","destination":"export","signingStyle":"automatic","teamID":os.environ["TEAM_ID"],"manageAppVersionAndBuildNumber":False,"uploadSymbols":True}
+          pathlib.Path(os.environ["RUNNER_TEMP"],"ExportOptions.plist").write_bytes(plistlib.dumps(opts))
+          PY
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/ChaiNothing.xcarchive" \
+            -exportPath "$RUNNER_TEMP/chainothing-export" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" "${auth[@]}"
+          python3 Scripts/validate-release-ipa.py "$RUNNER_TEMP/chainothing-export" "$TEAM_ID" "$GITHUB_RUN_NUMBER"
+          if [[ "$MODE" == upload ]]; then
+            mkdir -p "$HOME/.appstoreconnect/private_keys"
+            uploadkey="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+            [[ ! -e "$uploadkey" ]] || { echo "Upload key path unexpectedly exists"; exit 1; }
+            cp "$key" "$uploadkey"
+            trap 'rm -f "$key" "$uploadkey"' EXIT
+            xcrun altool --upload-app -f "$RUNNER_TEMP/chainothing-export/ChaiNothing.ipa" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          fi
+      - name: Upload signed IPA artifact
+        if: success() && inputs.mode != 'unsigned'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChaiNothing-TestFlight-IPA
+          path: ${{ runner.temp }}/chainothing-export/ChaiNothing.ipa
+          if-no-files-found: error
+          retention-days: 3
