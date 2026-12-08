@@ -1,6 +1,6 @@
 // Internal HTTP adapter. Not wired to the deployed Worker until trusted
 // Apple adapters and real-device acceptance tests have passed.
-const routes=new Set(['/v1/enrollment/challenge','/v1/enroll','/v1/sync/challenge','/v1/sync']);
+const routes=new Set(['/v1/enrollment/challenge','/v1/enroll','/v1/sync/challenge','/v1/sync','/v1/status']);
 const respond=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 const fail=(code,status)=>respond({ok:false,code},status);
 function decode(s,max){
@@ -48,7 +48,8 @@ export function makeCompetitionHttp({enrollment,competition,enabled=false}={}){
   try{
    const result=path==='/v1/enrollment/challenge'?await enrollment.challenge(input):
     path==='/v1/enroll'?await enrollment.enroll(input):
-    path==='/v1/sync/challenge'?await competition.challenge(input):await competition.sync(input);
+    path==='/v1/sync/challenge'?await competition.challenge(input):
+    path==='/v1/status'?await competition.status(input):await competition.sync(input);
    if(!result)return fail('unavailable',409);
    if(result.ok===false){
     const code=result.code;

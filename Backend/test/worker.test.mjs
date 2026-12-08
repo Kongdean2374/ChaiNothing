@@ -10,7 +10,7 @@ test('health never opens a database connection and advertises disabled competiti
  assert.equal(response.headers.get('cache-control'),'no-store');
 });
 test('public competition endpoints fail closed',async()=>{
- for(const path of ['/v1/sync','/v1/enroll','/v1/sync/challenge','/v1/enrollment/challenge']){
+ for(const path of ['/v1/sync','/v1/enroll','/v1/sync/challenge','/v1/enrollment/challenge','/v1/status']){
   const response=await worker.fetch(new Request('https://example.invalid'+path,{method:'POST',body:'{}'}),env);
   assert.equal(response.status,503);
   assert.equal((await response.json()).error,'competition_not_enabled');

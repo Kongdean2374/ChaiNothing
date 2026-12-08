@@ -9,15 +9,23 @@ import {commitVerifiedBatch} from './persistence.mjs';
 export function makeCompetitionService({db,appId,resolveTrustedAppleKey,policy,now=Date.now}){
  if(!db||typeof appId!=='string'||!appId.endsWith('.cc.chaihome.nothing')||
  typeof resolveTrustedAppleKey!=='function'||!policy||typeof now!=='function')throw Error('Missing trusted configuration');
- async function context(proof,keyId){
+ async function context(proof,keyId,allowRestricted=false){
   try{decodeKeyId(keyId);}catch{return null;}
   const verified=await verifyGameCenterProof(proof,{bundleId:'cc.chaihome.nothing',now:now(),resolveTrustedAppleKey});
   if(!verified)return null;
-  const row=await db.prepare('SELECT p.player_id,p.status,d.key_id,d.public_key,d.assertion_counter FROM players p JOIN devices d ON d.player_id=p.player_id WHERE p.player_id=? AND d.key_id=?').bind(verified.teamPlayerId,keyId).first();
-  if(!row||row.status!=='active'||row.key_id!==keyId)return null;
+  const row=await db.prepare('SELECT p.player_id,p.status,p.elapsed_ms,p.taps,p.sequence,p.version,p.last_sync_ms,p.published_version,COALESCE(m.reset_generation,0) AS reset_generation,d.key_id,d.public_key,d.assertion_counter FROM players p JOIN devices d ON d.player_id=p.player_id LEFT JOIN player_moderation m ON m.player_id=p.player_id WHERE p.player_id=? AND d.key_id=?').bind(verified.teamPlayerId,keyId).first();
+  if(!row||(!allowRestricted&&row.status!=='active')||row.key_id!==keyId)return null;
   return row;
  }
  return Object.freeze({
+  // Read-only, scoped to a fresh verified Game Center proof and its enrolled key.
+  // No public route is enabled yet. Only the caller's competitive totals.
+  async status({proof,keyId}){
+   const row=await context(proof,keyId,true);
+   if(!row)return {ok:false,code:'unauthorized'};
+   return {ok:true,status:row.status,sequence:row.sequence,elapsedMs:row.elapsed_ms,taps:row.taps,
+     version:row.version,publishedVersion:row.published_version,lastSyncMs:row.last_sync_ms,resetGeneration:row.reset_generation};
+  },
   async challenge({proof,keyId}){
    const row=await context(proof,keyId);
    if(!row)return null;
