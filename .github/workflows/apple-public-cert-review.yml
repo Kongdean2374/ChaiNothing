@@ -25,5 +25,12 @@ jobs:
           openssl x509 -inform DER -in "$work/gc.der" -noout -subject -issuer -dates -fingerprint -sha256
           openssl x509 -inform DER -in "$work/gc.der" -noout -ext authorityInfoAccess,basicConstraints,keyUsage,extendedKeyUsage,authorityKeyIdentifier
           openssl x509 -inform DER -in "$work/gc.der" -noout -checkend 0
-          echo 'Public certificate inspection only: no issuer chain, revocation, or production trust established.'
+          # Fixed official CA URLs, not arbitrary URLs from a client or AIA.
+          curl --proto '=https' --fail --silent --show-error --connect-timeout 10 --max-time 30 --max-filesize 8192 'https://cacerts.digicert.com/DigiCertTrustedG4CodeSigningRSA4096SHA3842021CA1.crt' -o "$work/ica.der"
+          curl --proto '=https' --fail --silent --show-error --connect-timeout 10 --max-time 30 --max-filesize 8192 'https://cacerts.digicert.com/DigiCertTrustedRootG4.crt' -o "$work/root.der"
+          echo '46011ede1c147eb2bc731a539b7c047b7ee93e48b9d3c3ba710ce132bbdfac6b  '"$work/ica.der" | sha256sum -c -
+          echo '552f7bdcf1a7af9e6ce672017f4f12abf77240c78e761ac203d1d9d20ac89988  '"$work/root.der" | sha256sum -c -
+          for cert in gc ica root; do openssl x509 -inform DER -in "$work/$cert.der" -out "$work/$cert.pem"; done
+          openssl verify -no-CApath -no-CAstore -CAfile "$work/root.pem" -untrusted "$work/ica.pem" -check_ss_sig "$work/gc.pem"
+          echo 'Certificate path and validity checked. Revocation and production signing-authority policy not established.'
           echo 'No automatic pin updates. Review the issuer and applicable signing policy independently.'
