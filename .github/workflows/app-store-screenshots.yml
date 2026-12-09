@@ -1,0 +1,37 @@
+name: App Store Screenshot Candidates
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/app-store-screenshots.yml']
+permissions:
+  contents: read
+concurrency:
+  group: chainothing-screenshots
+  cancel-in-progress: true
+jobs:
+  capture:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build unsigned simulator app
+        run: |
+          set -euo pipefail
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          python3 Scripts/generate-app-icon.py
+          xcodegen generate --spec project.yml
+          xcodebuild -project ChaiNothing.xcodeproj -scheme ChaiNothing -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath screenshot-build CODE_SIGNING_ALLOWED=NO build
+      - name: Capture real home screens on iPhone and iPad in both languages
+        run: |
+          python3 Scripts/capture-home-screenshots.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChaiNothing-home-screenshot-candidates
+          path: screenshot-output/
+          if-no-files-found: error
+          retention-days: 7
