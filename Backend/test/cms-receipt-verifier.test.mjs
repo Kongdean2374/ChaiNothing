@@ -35,6 +35,17 @@ test('strict CMS verifier accepts OpenSSL signed payload and rejects tampering o
   assert.equal(await check(modifiedBER,{now}),null);
   assert.equal(await check(ber.subarray(0,ber.length-2),{now}),null);
   assert.equal(await check(Buffer.concat([ber,Buffer.of(0,0)]),{now}),null);
+  // CMS id-data may be signed directly, as in Apple's public receipt.
+  for(const stream of [[],['-stream']]){
+   ssl('cms','-sign','-binary','-nodetach','-noattr',...stream,'-md','sha256','-in','payload','-signer','signer.pem','-inkey','signer.key','-outform','DER','-out','direct.cms');
+   const direct=load('direct.cms');
+   assert.deepEqual(Buffer.from(await check(direct,{now})),payload);
+   const altered=Buffer.from(direct),at=altered.indexOf(payload);
+   assert.ok(at>=0);altered[at]^=1;
+   assert.equal(await check(altered,{now}),null);
+   assert.equal(await makePinnedCMSVerifier({...config,signerPins:['a'.repeat(64)]})(direct,{now}),null);
+   assert.equal(await check(direct,{now:now+3*86400000}),null);
+  }
   const changed=Buffer.from(receipt),offset=changed.indexOf(payload);assert.ok(offset>=0);changed[offset]^=1;
   assert.equal(await check(changed,{now}),null);
   const changedSig=Buffer.from(receipt);changedSig[changedSig.length-1]^=1;
