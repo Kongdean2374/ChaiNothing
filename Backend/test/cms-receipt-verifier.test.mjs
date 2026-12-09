@@ -24,6 +24,17 @@ test('strict CMS verifier accepts OpenSSL signed payload and rejects tampering o
   const config={rootDER,rootPin:pin(rootDER),signerPins:[pin(signer)]};
   const check=makePinnedCMSVerifier(config);
   assert.deepEqual(Buffer.from(await check(receipt,{now})),payload);
+  // OpenSSL streaming encoding uses indefinite BER wrappers and constructed
+  // OCTET STRINGs, matching the public Apple receipt transport.
+  ssl('cms','-sign','-binary','-nodetach','-stream','-nosmimecap','-md','sha256','-in','payload','-signer','signer.pem','-inkey','signer.key','-outform','DER','-out','receipt.ber');
+  const ber=load('receipt.ber');
+  assert.equal(ber[1],128);
+  assert.deepEqual(Buffer.from(await check(ber,{now})),payload);
+  const modifiedBER=Buffer.from(ber),berOffset=modifiedBER.indexOf(payload);
+  assert.ok(berOffset>=0);modifiedBER[berOffset]^=1;
+  assert.equal(await check(modifiedBER,{now}),null);
+  assert.equal(await check(ber.subarray(0,ber.length-2),{now}),null);
+  assert.equal(await check(Buffer.concat([ber,Buffer.of(0,0)]),{now}),null);
   const changed=Buffer.from(receipt),offset=changed.indexOf(payload);assert.ok(offset>=0);changed[offset]^=1;
   assert.equal(await check(changed,{now}),null);
   const changedSig=Buffer.from(receipt);changedSig[changedSig.length-1]^=1;
