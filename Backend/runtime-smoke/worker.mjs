@@ -6,12 +6,13 @@ import {makePinnedCMSVerifier} from '../src/cms-receipt-verifier.mjs';
 import {makeReceiptVerifier} from '../src/app-attest-receipt.mjs';
 import worker from '../src/worker.mjs';
 import fixture from './generated-fixture.mjs';
+import {exerciseCompetition} from './competition-e2e.mjs';
 
 function ensure(x,label){if(!x)throw Error(label);}
 const bytes=s=>Buffer.from(s,'base64');
 const pin=b=>createHash('sha256').update(b).digest('hex');
 // CI-only Worker, never part of a deploy config. No remote DB or Apple requests.
-export default {async fetch(req){
+export default {async fetch(req,env){
  if(new URL(req.url).pathname!=='/smoke')return new Response(null,{status:404});
  try{
   const root=await appleAttestAnchors();
@@ -34,6 +35,7 @@ export default {async fetch(req){
   ensure(await attest({chain:[],receipt:Uint8Array.of(1)})===null,'invalid attestation');
   const res=await worker.fetch(new Request('https://localhost/v1/enroll',{method:'POST'}));
   ensure(res.status===503,'production enrollment disabled');
-  return Response.json({ok:true});
+  const competition=await exerciseCompetition(env.DB);
+  return Response.json({ok:true,competition});
  }catch(e){return Response.json({ok:false,stage:String(e.message).slice(0,200)},{status:500});}
 }};
