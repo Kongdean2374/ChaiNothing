@@ -88,9 +88,9 @@ struct GameCenterProofDiagnosticView: View {
             NothingLabel(commerceText("Game Center 身分驗證", "Game Center identity validation"))
             Button { gameCenter.open(.overview) } label: {
                 NothingRow {
-                    Text(commerceText("登入或開啟 Game Center", "Sign in or open Game Center"))
+                    Text(gameCenter.actionTitle)
                     Spacer()
-                    Image(systemName: "person.crop.circle")
+                    Image(systemName: gameCenter.authenticated ? "checkmark.circle" : "person.crop.circle")
                 }
             }.disabled(diagnostic.busy)
             Button { Task { await diagnostic.run() } } label: {

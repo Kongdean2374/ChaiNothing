@@ -227,7 +227,7 @@ struct ContentView: View {
             requestedOnline = nil
             gameCenter.open(destination)
         }) {
-            LocalAchievementsView(model: model, displayName: gameCenter.displayName) { destination in
+            LocalAchievementsView(model: model, gameCenter: gameCenter) { destination in
                 requestedOnline = destination
                 showAchievements = false
             }
@@ -245,7 +245,10 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             model.setActive(phase == .active)
-            if phase == .active { Task { await commerce.refresh() } }
+            if phase == .active {
+                gameCenter.refreshAuthentication()
+                Task { await commerce.refresh() }
+            }
             UIApplication.shared.isIdleTimerDisabled = phase == .active && keepAwake
         }
         .onChange(of: keepAwake) { _, value in

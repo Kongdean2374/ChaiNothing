@@ -52,7 +52,7 @@ enum LocalAchievementCatalog {
 
 struct LocalAchievementsView: View {
     @ObservedObject var model: PlayModel
-    let displayName: String?
+    @ObservedObject var gameCenter: GameCenterAccess
     let openOnline: (GameCenterAccess.Destination) -> Void
 
     var body: some View {
@@ -68,9 +68,7 @@ struct LocalAchievementsView: View {
             }
             NothingLabel(commerceText("本機成就 · 全球戰績同步尚未開放", "Local achievements · Global score sync not available"))
             VStack(alignment: .leading, spacing: 4) {
-                if let displayName {
-                    NothingLabel("Game Center · " + displayName)
-                }
+                GameCenterAccountSection(gameCenter: gameCenter, openOnline: openOnline)
                 Button { openOnline(.achievements) } label: {
                     NothingRow {
                         Text(commerceText("Game Center 成就", "Game Center achievements"))
@@ -85,7 +83,7 @@ struct LocalAchievementsView: View {
                         Image(systemName: "chevron.right").font(.caption)
                     }
                 }
-                NothingLabel(commerceText("選用 Apple 原生頁面。若首次登入，完成登入後可再次開啟；本機紀錄不會直接上傳。", "Optional Apple-native views. If sign-in is required, reopen after signing in; local records are not uploaded directly."))
+                NothingLabel(commerceText("Apple 原生頁面與本機紀錄分開。", "Apple-native views are separate from local records."))
             }
             ForEach([LocalAchievement.Metric.seconds, .taps], id: \.self) { metric in
                 VStack(alignment: .leading, spacing: 6) {
