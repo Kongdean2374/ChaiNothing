@@ -52,7 +52,8 @@ enum LocalAchievementCatalog {
 
 struct LocalAchievementsView: View {
     @ObservedObject var model: PlayModel
-    let openOnline: () -> Void
+    let displayName: String?
+    let openOnline: (GameCenterAccess.Destination) -> Void
 
     var body: some View {
         NothingPage(title: commerceText("成就", "Achievements")) {
@@ -61,11 +62,31 @@ struct LocalAchievementsView: View {
                     .font(.title.monospacedDigit())
                     .accessibilityLabel(commerceText("本機成就點數", "Local achievement points"))
                 Spacer()
-                Button(action: openOnline) {
+                Button { openOnline(.overview) } label: {
                     Image(systemName: "globe").font(.title3).frame(width: 44, height: 44)
                 }.accessibilityLabel(commerceText("開啟 Game Center（選用）", "Open Game Center (optional)"))
             }
-            NothingLabel(commerceText("本機成就 · 排行榜尚未同步", "Local achievements · Rankings not synced"))
+            NothingLabel(commerceText("本機成就 · 全球戰績同步尚未開放", "Local achievements · Global score sync not available"))
+            VStack(alignment: .leading, spacing: 4) {
+                if let displayName {
+                    NothingLabel("Game Center · " + displayName)
+                }
+                Button { openOnline(.achievements) } label: {
+                    NothingRow {
+                        Text(commerceText("Game Center 成就", "Game Center achievements"))
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                }
+                Button { openOnline(.leaderboards) } label: {
+                    NothingRow {
+                        Text(commerceText("全球排行榜", "Global leaderboards"))
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                }
+                NothingLabel(commerceText("選用 Apple 原生頁面。若首次登入，完成登入後可再次開啟；本機紀錄不會直接上傳。", "Optional Apple-native views. If sign-in is required, reopen after signing in; local records are not uploaded directly."))
+            }
             ForEach([LocalAchievement.Metric.seconds, .taps], id: \.self) { metric in
                 VStack(alignment: .leading, spacing: 6) {
                     NothingLabel(metric == .seconds ? commerceText("時間", "Time") : commerceText("戳戳", "Pokes"))
