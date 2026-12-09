@@ -1,6 +1,9 @@
 name: ASC Catalog Audit (read only)
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/asc-catalog-audit.yml']
 permissions:
   contents: read
 jobs:
@@ -63,7 +66,14 @@ jobs:
               req=urllib.request.Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"},method="GET")
               try:
                   with opener.open(req,timeout=15) as resp: return json.load(resp)
-              except urllib.error.HTTPError as e: raise RuntimeError("HTTP "+str(e.code)) from None
+              except urllib.error.HTTPError as e:
+                  codes=[]
+                  try:
+                      for item in json.loads(e.read(65536)).get("errors",[]):
+                          code=str(item.get("code",""))
+                          if re.fullmatch(r"[A-Z0-9_.-]{1,100}",code): codes.append(code)
+                  except (ValueError,AttributeError): pass
+                  raise RuntimeError("HTTP "+str(e.code)+(" ["+",".join(codes)+"]" if codes else "")) from None
               except urllib.error.URLError: raise RuntimeError("Network error") from None
           def items(path,params=None):
               out=[]
@@ -90,7 +100,26 @@ jobs:
                   print(label+" territory membership not verified")
                   return
               rows=safe(label+" territories",lambda:items(link))
-              if rows is not None: print(label+" territories="+str(len(rows))+" TWN="+str(any(t["id"]=="TWN" for t in rows)))
+              if rows is not None:
+                  print(label+" territories="+str(len(rows))+" TWN="+str(any(t["id"]=="TWN" for t in rows)))
+                  return
+              selflink=av.get("relationships",{}).get("availableTerritories",{}).get("links",{}).get("self")
+              if selflink:
+                  links=safe(label+" territory IDs",lambda:items(selflink))
+                  if links is not None: print(label+" territory IDs="+str(len(links))+" TWN="+str(any(t["id"]=="TWN" for t in links)))
+          def availability_included(label,path):
+              result=safe(label+" availability include",lambda:get(path,{"include":"availableTerritories","limit[availableTerritories]":50}))
+              if result is None: return
+              objects=result.get("data")
+              if isinstance(objects,dict): objects=[objects]
+              for obj in objects or []:
+                  rel=obj.get("relationships",{}).get("availableTerritories",{})
+                  data=rel.get("data")
+                  if isinstance(data,list):
+                      total=rel.get("meta",{}).get("paging",{}).get("total")
+                      print(label+" included IDs="+str(len(data))+" total="+str(total)+" TWN present="+str(any(t["id"]=="TWN" for t in data))+" (partial unless total verified)")
+          def locale_summary(rows):
+              return [{"locale":attr(l).get("locale"),"namePresent":bool(attr(l).get("name")),"state":attr(l).get("state")} for l in rows]
           apps=[a for a in items("/v1/apps",{"filter[bundleId]":BUNDLE}) if attr(a).get("bundleId")==BUNDLE]
           if len(apps)!=1: raise SystemExit("ASC bundle match count="+str(len(apps)))
           app=apps[0]; root="/v1/apps/"+rid(app)
@@ -98,7 +127,17 @@ jobs:
           iaps=items(root+"/inAppPurchasesV2")
           groups=items(root+"/subscriptionGroups")
           subs=[]
-          for group in groups: subs.extend(items("/v1/subscriptionGroups/"+rid(group)+"/subscriptions"))
+          for group in groups:
+              gp="/v1/subscriptionGroups/"+rid(group)
+              gl=safe("Group legacy localizations",lambda:items(gp+"/subscriptionGroupLocalizations"))
+              if gl is not None: print("Group legacy locales: "+json.dumps(locale_summary(gl)))
+              gv=safe("Group versions",lambda:items(gp+"/versions"))
+              if gv is not None:
+                  for v in gv:
+                      print("Group version: "+json.dumps({k:attr(v).get(k) for k in ("version","state")}))
+                      vl=safe("Group version localizations",lambda:items("/v1/subscriptionGroupVersions/"+rid(v)+"/localizations"))
+                      if vl is not None: print("Group version locales: "+json.dumps(locale_summary(vl)))
+              subs.extend(items(gp+"/subscriptions"))
           print("IAP count="+str(len(iaps))+" subscriptions="+str(len(subs)))
           found=set()
           for product in iaps+subs:
@@ -107,6 +146,14 @@ jobs:
               sub=product.get("type")=="subscriptions"
               prefix=("/v1/subscriptions/" if sub else "/v2/inAppPurchases/")+rid(product)
               print(json.dumps({"productId":pid,"state":a.get("state"),"type":a.get("inAppPurchaseType","subscription" if sub else None),"period":a.get("subscriptionPeriod")},ensure_ascii=True))
+              shot=safe(pid+" review screenshot",lambda:get(prefix+"/appStoreReviewScreenshot"))
+              if shot is not None:
+                  sd=shot.get("data")
+                  if isinstance(sd,dict):
+                      sa=attr(sd)
+                      delivery=sa.get("assetDeliveryState") or {}
+                      print(pid+" review screenshot: present; bytes="+str(sa.get("fileSize"))+" delivery="+str(delivery.get("state")))
+                  else: print(pid+" review screenshot: no asset")
               loc=safe(pid+" legacy localization",lambda:items(prefix+("/subscriptionLocalizations" if sub else "/inAppPurchaseLocalizations")))
               if loc is not None: print(pid+" legacy locales: "+json.dumps([{"locale":attr(l).get("locale"),"namePresent":bool(attr(l).get("name")),"descriptionPresent":bool(attr(l).get("description")),"state":attr(l).get("state")} for l in loc]))
               versions=safe(pid+" versions",lambda:items(prefix+"/versions"))
@@ -118,11 +165,16 @@ jobs:
                           vl=safe(pid+" version locales",lambda:items(link))
                           if vl is not None: print(pid+" version locales: "+json.dumps([attr(l).get("locale") for l in vl]))
               av=safe(pid+" availability",lambda:get(prefix+("/subscriptionAvailability" if sub else "/inAppPurchaseAvailability")))
-              if av: territories(pid,av["data"])
+              if av:
+                  territories(pid,av["data"])
+                  availability_included(pid,prefix+("/subscriptionAvailability" if sub else "/inAppPurchaseAvailability"))
               if sub:
                   plans=safe(pid+" plan availability",lambda:items(prefix+"/planAvailabilities"))
                   if plans is not None:
-                      for plan in plans: territories(pid+" plan",plan)
+                      for plan in plans:
+                          print(pid+" plan type="+str(attr(plan).get("planType")))
+                          territories(pid+" plan",plan)
+                  availability_included(pid+" plans",prefix+"/planAvailabilities")
                   prices=safe(pid+" TWN prices",lambda:items(prefix+"/prices",{"filter[territory]":"TWN"}))
                   if prices is not None: print(pid+" TWN price records="+str(len(prices)))
               else:
@@ -137,5 +189,5 @@ jobs:
           print("Expected matches="+str(len(expected & found))+"/8")
           print("Missing IDs: "+json.dumps(sorted(expected-found)))
           print("Extra IDs: "+json.dumps(sorted(found-expected)))
-          print("Read-only audit complete; unavailable fields are not verified.")
+          print("Read-only audit phase 2 complete; unavailable fields are not verified. No changes to Apple data.")
           PY
