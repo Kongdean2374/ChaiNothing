@@ -102,13 +102,14 @@ try {
  const digestOK=!!digestAttr&&Buffer.from(list(list(digestAttr.value)[1].value)[0].value).equals(createHash('sha256').update(normalizedPayload).digest());
  let signatureOK=false;
  if(si[3]?.tag===160&&si[5]?.tag===4){const signed=Buffer.from(si[3].raw);signed[0]=49;signatureOK=await verifyCertificateSignature(signObject,signed,si[5].value,'SHA-256');}
- console.log(JSON.stringify({normalizedBytes:normalized.length,normalizedPayloadMatches:Buffer.from(normalizedPayload).equals(payload),signerInfoTags:si.map(x=>x.tag),signerID,digestAlgorithm:algorithm(si[2]),signatureAlgorithm:si[4]?.tag===48?algorithm(si[4]):null,attributes,sorted,digestOK,signatureOK}));
+ else if(si.length===5&&si[3]?.tag===48&&si[4]?.tag===4){signatureOK=await verifyCertificateSignature(signObject,normalizedPayload,si[4].value,'SHA-256');}
+ console.log(JSON.stringify({normalizedBytes:normalized.length,normalizedPayloadMatches:Buffer.from(normalizedPayload).equals(payload),signerInfoTags:si.map(x=>x.tag),signerID,digestAlgorithm:algorithm(si[2]),signatureAlgorithm:si[3]?.tag===48?algorithm(si[3]):si[4]?.tag===48?algorithm(si[4]):null,attributes,sorted,digestOK,signatureOK}));
  const actual=await verify(receipt,{now:stamp});
  const cmsMatches=actual!==null&&Buffer.from(actual).equals(payload);
  const receiptBinding=checkTrustedReceiptPayload(payload,{appId:'1234567890.com.example.myapp',publicPoint:leaf.point,now:stamp});
  console.log(JSON.stringify({historicalCMSChain:true,workerCMSMatchesOpenSSL:cmsMatches,receiptBindingAtFixtureTime:receiptBinding,productionTrust:false}));
- if(!cmsMatches||!receiptBinding)throw Error('Public fixture differs from current strict receipt verifier; inspect before changing runtime policy');
- const damaged=Buffer.from(receipt);const payloadOffset=damaged.indexOf(payload.subarray(0,32));
+ if(!cmsMatches||!receiptBinding||!signatureOK)throw Error('Public fixture differs from current strict receipt verifier; inspect before changing runtime policy');
+ const damaged=Buffer.from(normalized);const payloadOffset=damaged.indexOf(payload.subarray(0,32));
  if(payloadOffset<0)throw Error('Public sample payload location changed');
  damaged[payloadOffset+20]^=1;
  if(await verify(damaged,{now:stamp})!==null)throw Error('Tampered public fixture accepted');
