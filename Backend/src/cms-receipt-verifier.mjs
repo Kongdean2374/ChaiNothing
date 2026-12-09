@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {inspectCertificate as cert,certificateIssuedBy as issued,verifyCertificateSignature} from './certificate-webcrypto.mjs';
-// Strict DER CMS SignedData subset. No BER, detached content, multiple signers,
+import {normalizeCMSReceipt} from './cms-ber-envelope.mjs';
+// Strict signed DER subset inside bounded BER transport wrappers. No detached content, multiple signers,
 // unsigned attributes, algorithm fallback, or trust from embedded certificates.
 // Production Apple receipt profile and signer pins must be verified separately.
 const O={signed:'2a864886f70d010702',data:'2a864886f70d010701',type:'2a864886f70d010903',digest:'2a864886f70d010904',sha256:'608648016503040201',sha384:'608648016503040202',rsa:'2a864886f70d010101',rsa256:'2a864886f70d01010b',rsa384:'2a864886f70d01010c',ec256:'2a8648ce3d040302',ec384:'2a8648ce3d040303'};
@@ -36,7 +37,7 @@ export function makePinnedCMSVerifier({rootDER,rootPin,signerPins,intermediatePi
  return async (receipt,{now})=>{
   try{
    if(!(receipt instanceof Uint8Array)||!receipt.length||receipt.length>32768||!valid(root,now)||!await issued(root,root))return null;
-   const outer=seq(one(receipt,48),2);
+   const outer=seq(one(normalizeCMSReceipt(receipt),48),2);
    if(oid(outer[0])!==O.signed)return null;
    const sd=seq(one(tag(outer[1],160),48),5);smallInt(sd[0],1);
    const da=list(tag(sd[1],49));if(da.length!==1)return null;
