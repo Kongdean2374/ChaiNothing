@@ -7,8 +7,9 @@ import {execFileSync} from 'node:child_process';
 import {X509Certificate,createHash} from 'node:crypto';
 import {exactCBOR} from '../src/bounded-cbor.mjs';
 import {appleAttestAnchors} from '../src/apple-attest-anchors.mjs';
-import {inspectCertificate,certificateIssuedBy} from '../src/certificate-webcrypto.mjs';
+import {inspectCertificate,certificateIssuedBy,verifyCertificateSignature} from '../src/certificate-webcrypto.mjs';
 import {extractAttestationNonce} from '../src/apple-trust.mjs';
+import {normalizeCMSReceipt} from '../src/cms-ber-envelope.mjs';
 import {makePinnedCMSVerifier} from '../src/cms-receipt-verifier.mjs';
 import {checkTrustedReceiptPayload} from '../src/app-attest-receipt.mjs';
 
@@ -61,7 +62,7 @@ try {
  const asn=ssl('asn1parse','-inform','DER','-in',p('payload.der'),'-i').toString();
  console.log(asn.split('\n').map(l=>l.replace(/(OCTET STRING).*$/,'$1 [content omitted]')).slice(0,120).join('\n'));
  // Show only public fixture app identifier, receipt type and creation timestamp.
- const read=(b,o)=>{const tag=b[o++];let n=b[o++];if(n&128){const k=n&127;n=0;for(let i=0;i<k;i++)n=n*256+b[o++];}if(o+n>b.length)throw Error('DER bounds');return {tag,value:b.subarray(o,o+n),next:o+n};};
+ const read=(b,o)=>{const start=o;const tag=b[o++];let n=b[o++];if(n&128){const k=n&127;n=0;for(let i=0;i<k;i++)n=n*256+b[o++];}if(o+n>b.length)throw Error('DER bounds');return {tag,value:b.subarray(o,o+n),raw:b.subarray(start,o+n),next:o+n};};
  const list=b=>{const a=[];for(let o=0;o<b.length;){const x=read(b,o);a.push(x);o=x.next;}return a;};
  const fields=list(read(payload,0).value).map(x=>list(x.value));
  // OpenSSL handles BER indefinite-length containers, unlike the strict DER reader.
@@ -80,6 +81,28 @@ try {
  // Fixture pins derive from the independently OpenSSL-verified *public sample*
  // only. They must never be copied automatically to production.
  const verify=makePinnedCMSVerifier({rootDER:root,rootPin:pin(root),signerPins:[pin(signer.raw)],intermediatePins:certs.filter(c=>c.ca&&pin(c.raw)!==pin(root)).map(c=>pin(c.raw))});
+ // Public fixture only: independently inspect every CMS stage without changing
+ // the verifier's fail-closed behavior or printing signature bytes.
+ const normalized=normalizeCMSReceipt(receipt);
+ const outer=list(read(normalized,0).value);
+ const sd=list(read(outer[1].value,0).value);
+ const encapsulated=list(sd[2].value);
+ const normalizedPayload=read(encapsulated[1].value,0).value;
+ const si=list(list(sd[4].value)[0].value);
+ const hex=x=>Buffer.from(x?.value??[]).toString('hex');
+ const algorithm=x=>list(x.value).map(y=>({tag:y.tag,oid:y.tag===6?hex(y):undefined}));
+ const sid=list(si[1].value);
+ const attrs=si[3]?.tag===160?list(si[3].value):[];
+ const attributes=attrs.map(a=>{const pair=list(a.value);return {oid:hex(pair[0]),tags:list(pair[1].value).map(x=>x.tag)};});
+ const sorted=attrs.every((a,i)=>i===0||Buffer.compare(Buffer.from(attrs[i-1].raw),Buffer.from(a.raw))<0);
+ const signerID={issuerMatches:Buffer.from(sid[0].raw).equals(signObject.issuer),serialMatches:Buffer.from(sid[1].value).equals(signObject.serial)};
+ // certificate-webcrypto exposes issuer and serial DER slices; compare them
+ // directly, not human-readable distinguished name strings.
+ const digestAttr=attrs.find(a=>hex(list(a.value)[0])==='2a864886f70d010904');
+ const digestOK=!!digestAttr&&Buffer.from(list(list(digestAttr.value)[1].value)[0].value).equals(createHash('sha256').update(normalizedPayload).digest());
+ let signatureOK=false;
+ if(si[3]?.tag===160&&si[5]?.tag===4){const signed=Buffer.from(si[3].raw);signed[0]=49;signatureOK=await verifyCertificateSignature(signObject,signed,si[5].value,'SHA-256');}
+ console.log(JSON.stringify({normalizedBytes:normalized.length,normalizedPayloadMatches:Buffer.from(normalizedPayload).equals(payload),signerInfoTags:si.map(x=>x.tag),signerID,digestAlgorithm:algorithm(si[2]),signatureAlgorithm:si[4]?.tag===48?algorithm(si[4]):null,attributes,sorted,digestOK,signatureOK}));
  const actual=await verify(receipt,{now:stamp});
  const cmsMatches=actual!==null&&Buffer.from(actual).equals(payload);
  const receiptBinding=checkTrustedReceiptPayload(payload,{appId:'1234567890.com.example.myapp',publicPoint:leaf.point,now:stamp});
