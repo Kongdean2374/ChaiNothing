@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
             if device["state"] != "Booted":
                 sim("boot", udid)
             sim("bootstatus", udid, "-b")
-            sim("status_bar", udid, "override", "--time", "9:41", "--batteryState", "unplugged", "--batteryLevel", "100")
+            sim("status_bar", udid, "override", "--time", "9:41", "--batteryState", "discharging", "--batteryLevel", "100")
             for language, locale in (("zh-Hant","zh_TW"),("en","en_US")):
                 subprocess.run(["xcrun","simctl","uninstall",udid,bundle], capture_output=True)
                 sim("install", udid, str(app))
