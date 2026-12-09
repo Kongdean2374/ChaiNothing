@@ -2,7 +2,7 @@ name: Apple Public Receipt Fixture
 on:
   push:
     branches: [integration/apple-official-receipt-fixture]
-    paths: ['Backend/scripts/apple-public-receipt-fixture.mjs', '.github/workflows/apple-public-receipt-fixture.yml']
+    paths: ['Backend/**', '.github/workflows/apple-public-receipt-fixture.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Run backend regression tests
+        run: cd Backend && npm test
       - name: Independently download official public example and root
         run: |
           set -euo pipefail
