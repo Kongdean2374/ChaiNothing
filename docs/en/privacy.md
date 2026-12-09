@@ -18,7 +18,7 @@ The app currently does not proactively send local play or spending details to de
 
 6. Contact and rights
 If you voluntarily email the developer, your sender address, message and attachments are received to handle and respond to your request and retained as needed. Mail services and backups follow their own policies. External sites may process IP addresses, connection and browser information. Subject to applicable law, you may request access, correction, deletion or restriction of data you provide; contact Apple for data it manages. Do not send passwords, keys or complete backups.
-Contact: a090825159@icloud.com
+Contact: a0908259159@icloud.com
 
 7. Updates
 Changes in data processing will be reflected in this policy and required App Store privacy disclosures.

@@ -56,7 +56,7 @@ struct NothingSettings: View {
                         NothingRow { Text(item.title); Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
                     }
                 }
-                Link(destination: URL(string: "mailto:a090825159@icloud.com")!) {
+                Link(destination: URL(string: "mailto:a0908259159@icloud.com")!) {
                     NothingRow { Text(commerceText("聯絡", "Contact")); Spacer(); Image(systemName: "envelope").font(.caption).foregroundStyle(.secondary) }
                 }
                 NothingLabel("Nothing. " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")).padding(.top, 12)

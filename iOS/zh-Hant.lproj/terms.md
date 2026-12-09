@@ -20,7 +20,7 @@ App 計算前景活動時間與戳擊數，供娛樂使用。本機紀錄可能�
 資料處理請閱讀隱私政策。
 Apple 標準 EULA：https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
 Apple 退款與購買支援：https://reportaproblem.apple.com/
-聯絡信箱：a090825159@icloud.com
+聯絡信箱：a0908259159@icloud.com
 
 七、更新
 條款變更將透過 App 或線上版本公告；重大變更依法通知。

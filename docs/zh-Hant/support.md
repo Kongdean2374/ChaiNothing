@@ -1,6 +1,6 @@
 # ChaiNothing 支援與聯絡
 
-有問題或建議，請寄信至 [a090825159@icloud.com](mailto:a090825159@icloud.com)。
+有問題或建議，請寄信至 [a0908259159@icloud.com](mailto:a0908259159@icloud.com)。
 
 請提供 App 版本、iOS 版本、問題描述與重現步驟。截圖可自行附加；不需要提供密碼、金鑰、完整存檔或付款資料。
 

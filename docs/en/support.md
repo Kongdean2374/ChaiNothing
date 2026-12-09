@@ -1,6 +1,6 @@
 # ChaiNothing Support
 
-For issues or feedback, email [a090825159@icloud.com](mailto:a090825159@icloud.com).
+For issues or feedback, email [a0908259159@icloud.com](mailto:a0908259159@icloud.com).
 
 Please include the app version, iOS version, issue description and steps to reproduce. Screenshots are optional. Do not provide passwords, keys, complete saves or payment details.
 

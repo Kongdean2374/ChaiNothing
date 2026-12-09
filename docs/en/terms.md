@@ -20,7 +20,7 @@ Manage your time responsibly; counting and purchases should not interfere with d
 Read the Privacy Policy for data handling.
 Apple Standard EULA: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
 Apple purchase and refund support: https://reportaproblem.apple.com/
-Contact: a090825159@icloud.com
+Contact: a0908259159@icloud.com
 
 7. Updates
 Changes will be published in the app or online version, with notice of material changes as required by law.
