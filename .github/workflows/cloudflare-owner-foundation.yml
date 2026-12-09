@@ -1,0 +1,64 @@
+name: Cloudflare Owner Acceptance Foundation
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Plan only or initialize a new CLOSED owner test Worker"
+        type: choice
+        options: [plan, initialize]
+        default: plan
+        required: true
+      test_database_id:
+        description: "UUID of the NEW empty chai-nothing-owner-test D1 database"
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: chainothing-owner-acceptance-foundation
+  cancel-in-progress: false
+jobs:
+  owner-foundation:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test backend and migrations
+        run: |
+          npm test
+          for f in test/*_sql.py; do python3 "$f"; done
+      - name: Install pinned Wrangler
+        run: npm install --no-save --package-lock=false wrangler@4.34.0
+      - name: Guard isolated database and dry run
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_NOTHING_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_NOTHING_ACCOUNT_ID }}
+          CHAINOTHING_D1_ID: ${{ secrets.CF_NOTHING_D1_ID }}
+          OWNER_TEST_D1_ID: ${{ inputs.test_database_id }}
+        run: |
+          node scripts/owner-foundation-preflight.mjs
+          ./node_modules/.bin/wrangler deploy --dry-run --config wrangler.owner.generated.json --outdir /tmp/chainothing-owner
+      - name: Initialize separate CLOSED Worker
+        if: inputs.mode == 'initialize'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_NOTHING_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_NOTHING_ACCOUNT_ID }}
+          CHAINOTHING_D1_ID: ${{ secrets.CF_NOTHING_D1_ID }}
+          OWNER_TEST_D1_ID: ${{ inputs.test_database_id }}
+        run: |
+          node scripts/owner-foundation-preflight.mjs
+          ./node_modules/.bin/wrangler d1 migrations apply DB --remote --config wrangler.owner.generated.json
+          ./node_modules/.bin/wrangler d1 migrations list DB --remote --config wrangler.owner.generated.json
+          ./node_modules/.bin/wrangler deploy --config wrangler.owner.generated.json
+      - name: Remove generated configuration
+        if: always()
+        run: rm -f wrangler.owner.generated.json
