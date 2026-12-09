@@ -59,14 +59,24 @@ final class CompetitionAPI {
         let assertion: String
     }
     private struct SyncEnvelope: Decodable { let ok: Bool }
+    static let ownerOrigin = URL(string: "https://api.nothing.chaihome.cc")!
+    private let ownerToken: String?
+    var ownerMode: Bool { ownerToken != nil }
+    static func validOwnerToken(_ token: String) -> Bool {
+        token.utf8.count == 64 && token.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
     private let origin: URL
     private let session: URLSession
-    init(origin: URL) throws {
+    init(origin: URL, ownerToken: String? = nil) throws {
         guard let c = URLComponents(url: origin, resolvingAgainstBaseURL: false),
               c.scheme == "https", let host = c.host, !host.isEmpty,
               c.user == nil, c.password == nil, c.port == nil || c.port == 443,
               c.path.isEmpty || c.path == "/", c.query == nil, c.fragment == nil
         else { throw Failure.invalidOrigin }
+        if let ownerToken {
+            guard origin == Self.ownerOrigin, Self.validOwnerToken(ownerToken) else { throw Failure.invalidOrigin }
+        }
+        self.ownerToken = ownerToken
         self.origin = origin
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -80,9 +90,10 @@ final class CompetitionAPI {
     deinit { session.invalidateAndCancel() }
 
     private func post<T: Encodable>(_ path: String, _ payload: T) async throws -> Data {
-        let url = origin.appendingPathComponent(path)
+        let url = origin.appendingPathComponent(ownerMode ? "owner-test/" + path : path)
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        if let ownerToken { req.setValue("Bearer " + ownerToken, forHTTPHeaderField: "Authorization") }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.httpBody = try JSONEncoder().encode(payload)
