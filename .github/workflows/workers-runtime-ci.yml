@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths: ['Backend/**', '.github/workflows/workers-runtime-ci.yml']
+  pull_request:
+    paths: ['Backend/**', '.github/workflows/workers-runtime-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,9 +31,11 @@ jobs:
           set -euo pipefail
           npm install --no-save --package-lock=false wrangler@4.34.0
           node runtime-smoke/generate-fixture.mjs
-          ./node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 8789 --config wrangler.runtime-smoke.toml > /tmp/nothing-runtime.log 2>&1 &
+          state="$(mktemp -d)"
+          ./node_modules/.bin/wrangler d1 migrations apply DB --local --persist-to "$state" --config wrangler.runtime-smoke.toml
+          ./node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 8789 --persist-to "$state" --config wrangler.runtime-smoke.toml > /tmp/nothing-runtime.log 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/nothing-runtime.log; rm -f runtime-smoke/generated-fixture.mjs' EXIT
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/nothing-runtime.log; rm -f runtime-smoke/generated-fixture.mjs; rm -rf "$state"' EXIT
           for attempt in $(seq 1 60); do
             if curl -s --max-time 2 http://127.0.0.1:8789/smoke -o /tmp/nothing-runtime.json; then
               cat /tmp/nothing-runtime.json
