@@ -14,6 +14,15 @@ final class CommerceModel: ObservableObject {
     @Published private(set) var loading = false
     @Published private(set) var ledgerIssue = false
     @Published private(set) var checked = false
+    @Published private(set) var verifiedAppProduction: Bool?
+    var displayProduction: Bool {
+        SpendingDisplay.production(verifiedAppEnvironment: verifiedAppProduction,
+            sandboxReceiptHint: Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt")
+    }
+    var displayedSpending: String {
+        SpendingDisplay.text(ledger: ledger, production: displayProduction, checked: checked, issue: ledgerIssue)
+    }
+
     @Published private(set) var message: String?
     @Published private(set) var diagnosing = false
     @Published private(set) var diagnosticReport = ""
@@ -195,6 +204,9 @@ final class CommerceModel: ObservableObject {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false; checked = true }
+        if case .verified(let app) = try? await AppTransaction.shared {
+            verifiedAppProduction = app.environment == .production
+        }
         await refreshEntitlements()
         for await result in StoreKit.Transaction.unfinished { await handle(result, finish: true) }
         // Finished consumables are retained locally; other verified history and refunds are reconciled.
@@ -253,35 +265,37 @@ struct CommerceView: View {
     @ObservedObject var model: CommerceModel
     @Environment(\.openURL) private var openURL
     @State private var document: NothingLegalDocument?
+    @State private var showDetails = false
+    @State private var showDiagnostics = false
     private var missing: Int { CommerceCatalog.all.count - model.products.count }
 
     var body: some View {
         NothingPage(title: commerceText("商店", "Store")) {
-            VStack(alignment: .leading, spacing: 5) {
-                NothingLabel(commerceText("自願浪費。", "Waste voluntarily."))
-                let test = model.formattedTotals(production: false)
-                if !test.isEmpty { NothingLabel(commerceText("測試交易：", "Test purchases: ") + test.joined(separator: " · ")) }
+            if !model.displayProduction {
+                NothingLabel(commerceText("測試消費 · ", "Test spending · ") + model.displayedSpending)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Nothing").font(.headline)
-                NothingLabel(commerceText("一次性支持，沒有額外功能。", "One-time support. No extra features."))
+            VStack(alignment: .leading, spacing: 0) {
+                NothingLabel(commerceText("Nothing · 自願支持", "Nothing · Voluntary support"))
                 ForEach(CommerceCatalog.tips, id: \.self) { id in
                     if let product = model.products[id] { purchaseRow(product, title: nil) }
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text("Nothing+").font(.headline)
-                    if model.plusActive { Image(systemName: "checkmark").font(.caption).accessibilityLabel(commerceText("已啟用", "Active")) }
+                    NothingLabel("Nothing+ · " + commerceText("色彩、字型", "Colors, fonts"))
+                    if model.plusActive {
+                        Image(systemName: "checkmark").font(.caption)
+                            .accessibilityLabel(commerceText("已啟用", "Active"))
+                    }
                 }
-                NothingLabel(commerceText("色彩、字型。", "Colors and fonts."))
                 plusRow(CommerceCatalog.monthly, title: commerceText("月費", "Monthly"))
                 plusRow(CommerceCatalog.yearly, title: commerceText("年費", "Yearly"))
                 plusRow(CommerceCatalog.lifetime, title: commerceText("永久版", "Lifetime"))
-                if model.plusAccess.lifetimeOwned {
-                    NothingLabel(commerceText("永久版已包含全部 Nothing+ 功能。若先前有訂閱，請前往管理訂閱關閉自動續訂。", "Lifetime includes all Nothing+ features. If you previously subscribed, turn off auto-renewal in Manage Subscriptions."))
+                if !model.plusAccess.lifetimeOwned {
+                    NothingLabel(commerceText("訂閱自動續訂；永久版一次付費。", "Subscriptions auto-renew; lifetime is a one-time purchase."))
+                } else if model.plusAccess.verifiedIDs.contains(CommerceCatalog.monthly) || model.plusAccess.verifiedIDs.contains(CommerceCatalog.yearly) {
+                    NothingLabel(commerceText("永久版不會取消現有訂閱。", "Lifetime does not cancel existing subscriptions."))
                 }
-                NothingLabel(commerceText("月費與年費自動續訂；可在 Apple 帳號取消。永久版一次付費，不會取消既有訂閱。", "Monthly and yearly plans auto-renew; cancel in your Apple Account. Lifetime is a one-time payment and does not cancel existing subscriptions."))
             }
             if model.loading || model.busy || model.diagnosing {
                 ProgressView().frame(maxWidth: .infinity).accessibilityLabel(commerceText("處理中", "Loading"))
@@ -289,45 +303,21 @@ struct CommerceView: View {
             if missing > 0 && !model.loading && !model.diagnosing {
                 Button { Task { await model.loadProducts() } } label: {
                     NothingRow {
-                        Text(commerceText("商品未載入", "Products unavailable"))
+                        Text(commerceText("重新載入", "Reload"))
                         Spacer()
                         Text("\(model.products.count)/\(CommerceCatalog.all.count)").monospacedDigit()
                         Image(systemName: "arrow.clockwise")
                     }.font(.footnote).foregroundStyle(.secondary)
-                }.accessibilityHint(commerceText("重新載入商品", "Reload Products"))
-            }
-            if let message = model.message { NothingLabel(message) }
-            VStack(alignment: .leading, spacing: 8) {
-                Button {
-                    Task { await model.diagnoseStore() }
-                } label: {
-                    NothingRow {
-                        Text(commerceText("商店診斷", "Store diagnostics"))
-                        Spacer()
-                        Image(systemName: "stethoscope")
-                    }.font(.footnote).foregroundStyle(.secondary)
-                }.disabled(model.loading || model.busy || model.diagnosing)
-                if !model.diagnosticReport.isEmpty {
-                    Text(verbatim: model.diagnosticReport)
-                        .font(.system(.caption2, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(commerceText("複製診斷報告", "Copy diagnostic report")) {
-                        UIPasteboard.general.setItems(
-                            [[ "public.utf8-plain-text": model.diagnosticReport ]],
-                            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)]
-                        )
-                    }.frame(minHeight: 44, alignment: .leading)
-                    if model.diagnosing {
-                        NothingLabel(commerceText("診斷進行中，完成後再複製。", "Diagnostics running; copy after completion."))
-                    }
                 }
             }
+            if let message = model.message { NothingLabel(message) }
             if model.ledgerIssue {
                 Text(commerceText("消費紀錄無法驗證，購買已暫停。", "Spending record unavailable; purchases paused.")).font(.footnote).foregroundStyle(.orange)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Button(commerceText("恢復購買", "Restore Purchases")) { Task { await model.restore() } }.disabled(model.busy || model.diagnosing).frame(minHeight: 44, alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                Button(commerceText("恢復購買", "Restore Purchases")) {
+                    Task { await model.restore() }
+                }.disabled(model.busy || model.diagnosing).frame(minHeight: 44, alignment: .leading)
                 Button(commerceText("管理訂閱", "Manage Subscriptions")) {
                     openURL(URL(string: "https://apps.apple.com/account/subscriptions")!)
                 }.frame(minHeight: 44, alignment: .leading)
@@ -336,23 +326,47 @@ struct CommerceView: View {
                         Button(item.title) { document = item }.frame(minHeight: 44)
                     }
                 }.font(.footnote).foregroundStyle(.secondary)
-            }
+                DisclosureGroup(isExpanded: $showDetails) {
+                    NothingLabel(commerceText("贊助沒有額外功能。月費、年費自動續訂，可在 Apple 帳號取消。永久版包含全部 Nothing+ 功能，但不會取消既有訂閱。", "Support purchases add no features. Monthly and yearly plans auto-renew and can be canceled in your Apple Account. Lifetime includes all Nothing+ features but does not cancel existing subscriptions."))
+                } label: {
+                    Text(commerceText("購買說明", "Purchase details")).font(.footnote)
+                        .frame(minHeight: 44, alignment: .leading)
+                }.foregroundStyle(.secondary)
+                DisclosureGroup(isExpanded: $showDiagnostics) {
+                    Button(commerceText("執行診斷", "Run diagnostics")) {
+                        Task { await model.diagnoseStore() }
+                    }.disabled(model.loading || model.busy || model.diagnosing).frame(minHeight: 44)
+                    if !model.diagnosticReport.isEmpty {
+                        Text(verbatim: model.diagnosticReport)
+                            .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(commerceText("複製診斷報告", "Copy diagnostic report")) {
+                            UIPasteboard.general.setItems(
+                                [["public.utf8-plain-text": model.diagnosticReport]],
+                                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
+                        }.frame(minHeight: 44).disabled(model.diagnosing)
+                    }
+                } label: {
+                    Text(commerceText("商店診斷", "Store diagnostics")).font(.footnote)
+                        .frame(minHeight: 44, alignment: .leading)
+                }.foregroundStyle(.secondary)
+            }.font(.subheadline)
         }.fullScreenCover(item: $document) { NothingLegalView(document: $0) }
          .task {
             await model.refreshEntitlements()
             await model.loadProducts()
          }
     }
+
     @ViewBuilder
     private func plusRow(_ id: String, title: String) -> some View {
         if model.plusAccess.includedByLifetime(id) {
             NothingRow {
                 Text(title)
                 Spacer()
-                Text(commerceText("已購買", "Purchased"))
+                Text(commerceText("已購買", "Purchased")).font(.footnote)
                 Image(systemName: "checkmark").font(.caption)
-            }.foregroundStyle(.secondary)
-             .accessibilityElement(children: .combine)
+            }.foregroundStyle(.secondary).accessibilityElement(children: .combine)
         } else if let product = model.products[id] {
             purchaseRow(product, title: title)
         }
@@ -368,7 +382,6 @@ struct CommerceView: View {
          .accessibilityLabel((title ?? "Nothing") + " " + product.displayPrice)
     }
 }
-
 
 // Legacy StoreKit is intentionally used only for the invalid-ID response.
 @MainActor
