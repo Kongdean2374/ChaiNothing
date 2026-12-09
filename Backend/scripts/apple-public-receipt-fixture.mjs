@@ -44,8 +44,8 @@ try {
  const blocks=pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)||[];
  if(!blocks.length||blocks.length>4)throw Error('Sample certificate count');
  const certs=blocks.map(x=>new X509Certificate(x));
- // Historical sample only: intersect validity windows, using the attestation
- // leaf issuance time + 60 seconds. Do not disable expiry in the live verifier.
+ // Historical sample only: use the independently observed public receipt
+ // creation timestamp + one second. Live verifier still uses current time.
  const stamp=Date.parse('2026-04-21T18:13:12.153Z')+1000;
  if(!Number.isSafeInteger(stamp)||certs.some(c=>stamp<Date.parse(c.validFrom)||stamp>=Date.parse(c.validTo)))throw Error('Historical sample certificate validity mismatch');
  for(const c of certs)console.log(JSON.stringify({publicCertificate:true,subject:c.subject,issuer:c.issuer,sha256:pin(c.raw),ca:c.ca,validFrom:c.validFrom,validTo:c.validTo}));
@@ -85,7 +85,9 @@ try {
  const receiptBinding=checkTrustedReceiptPayload(payload,{appId:'1234567890.com.example.myapp',publicPoint:leaf.point,now:stamp});
  console.log(JSON.stringify({historicalCMSChain:true,workerCMSMatchesOpenSSL:cmsMatches,receiptBindingAtFixtureTime:receiptBinding,productionTrust:false}));
  if(!cmsMatches||!receiptBinding)throw Error('Public fixture differs from current strict receipt verifier; inspect before changing runtime policy');
- const damaged=Buffer.from(receipt);damaged[damaged.length-1]^=1;
+ const damaged=Buffer.from(receipt);const payloadOffset=damaged.indexOf(payload.subarray(0,32));
+ if(payloadOffset<0)throw Error('Public sample payload location changed');
+ damaged[payloadOffset+20]^=1;
  if(await verify(damaged,{now:stamp})!==null)throw Error('Tampered public fixture accepted');
  console.log('Public Apple historical receipt regression passed; no production pins updated.');
 }finally{rmSync(dir,{recursive:true,force:true});}
