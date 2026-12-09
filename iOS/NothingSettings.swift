@@ -3,6 +3,7 @@ import SwiftUI
 struct NothingSettings: View {
     @ObservedObject var model: CommerceModel
     let storageIssue: Bool
+    @ObservedObject var gameCenter: GameCenterAccess
     @AppStorage("haptics") private var haptics = true
     @AppStorage("keepAwake") private var keepAwake = false
     @AppStorage("nothingPlusColor") private var color = "white"
@@ -50,7 +51,10 @@ struct NothingSettings: View {
                     if model.ledger.missingAmount(production: true) { Text(commerceText("部分交易金額未知", "Some transaction amounts unknown")) }
                 }.font(.footnote).foregroundStyle(.orange)
             }
-            if AttestDeviceDiagnostic.visible { AttestDeviceDiagnosticView() }
+            if AttestDeviceDiagnostic.visible {
+                AttestDeviceDiagnosticView()
+                GameCenterProofDiagnosticView(gameCenter: gameCenter)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(NothingLegalDocument.allCases) { item in
                     Button { document = item } label: {
