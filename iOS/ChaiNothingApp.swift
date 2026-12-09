@@ -241,7 +241,7 @@ struct ContentView: View {
             Text(commerceText("請確認網路連線與 Game Center 登入。", "Check your connection and Game Center sign-in."))
         }
         .fullScreenCover(isPresented: $settings) {
-            NothingSettings(model: commerce, storageIssue: model.storageIssue)
+            NothingSettings(model: commerce, storageIssue: model.storageIssue, gameCenter: gameCenter)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             model.setActive(phase == .active)
