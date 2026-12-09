@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/app-store-screenshots.yml']
+    paths: ['.github/workflows/app-store-screenshots.yml', 'Scripts/capture-home-screenshots.py']
 permissions:
   contents: read
 concurrency:
