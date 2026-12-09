@@ -145,14 +145,7 @@ struct ContentView: View {
         pulse &+= 1
         pulseVisible = true
     }
-    private var spending: String {
-        if commerce.ledgerIssue { return "—" }
-        let totals = commerce.formattedTotals(production: true)
-        if commerce.ledger.missingAmount(production: true) {
-            return totals.isEmpty ? "—" : totals.joined(separator: " · ") + "…"
-        }
-        return totals.isEmpty ? (commerce.checked ? "0" : "—") : totals.joined(separator: " · ")
-    }
+    private var spending: String { commerce.displayedSpending }
     private func toolbarButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 18, weight: .light))
@@ -196,8 +189,14 @@ struct ContentView: View {
                         .font(.system(size: 18, weight: .regular, design: displayFont))
                         .monospacedDigit().lineLimit(2).minimumScaleFactor(0.5)
                         .foregroundStyle(displayColor.opacity(0.62))
-                        .accessibilityLabel(commerceText("你浪費的金錢", "Money wasted"))
+                        .accessibilityLabel(commerce.displayProduction ? commerceText("你浪費的金錢", "Money wasted") : commerceText("測試消費", "Test spending"))
                         .accessibilityValue(spending)
+                        .overlay(alignment: .bottom) {
+                            if !commerce.displayProduction {
+                                Text(commerceText("測試", "Test")).font(.system(size: 9)).foregroundStyle(displayColor.opacity(0.45))
+                                    .offset(y: 13).accessibilityHidden(true)
+                            }
+                        }
                 }.foregroundStyle(displayColor).padding(.horizontal, 48).allowsHitTesting(false)
                 TouchSurface { poke($0) }
                     .accessibilityLabel(Text(commerceText("戳戳", "Poke")))
