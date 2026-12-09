@@ -20,9 +20,10 @@ def validate(info):
         raise ValueError("Do not disable iPad multitasking to bypass orientation requirements")
 def validate_bundle(app):
     for language in ("zh-Hant", "en"):
-        resource = app / (language + ".lproj") / "Localizable.strings"
-        if not resource.is_file() or not resource.stat().st_size:
-            raise ValueError("Missing native language resources: " + language)
+        for name in ("Localizable.strings", "privacy.md", "terms.md"):
+            resource = app / (language + ".lproj") / name
+            if not resource.is_file() or not resource.stat().st_size:
+                raise ValueError("Missing native language resource: " + language + "/" + name)
 def main():
     path = Path(sys.argv[1])
     validate(plistlib.loads(path.read_bytes()))

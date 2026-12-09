@@ -52,48 +52,42 @@ enum LocalAchievementCatalog {
 
 struct LocalAchievementsView: View {
     @ObservedObject var model: PlayModel
-    @Environment(\.dismiss) private var dismiss
     let openOnline: () -> Void
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack {
-                        Text(commerceText("本機成就點數", "Local achievement points"))
-                        Spacer()
-                        Text("\(LocalAchievementCatalog.points(for: model.state)) / 1000").monospacedDigit()
-                    }
-                    Button(action: openOnline) {
-                        Label(commerceText("開啟 Game Center（選用）", "Open Game Center (optional)"), systemImage: "globe")
-                    }
-                } footer: {
-                    Text(commerceText("不必登入也能解鎖本機成就。全球排行榜需使用 Game Center；目前戰績同步尚未開放。", "Local achievements do not require sign-in. Global rankings use Game Center; score synchronization is not yet available."))
-                }
-                ForEach([LocalAchievement.Metric.seconds, .taps], id: \.self) { metric in
-                    Section(metric == .seconds ? commerceText("時間", "Time") : commerceText("戳戳", "Pokes")) {
-                        ForEach(LocalAchievementCatalog.all.filter { $0.metric == metric }) { achievement in
-                            let earned = achievement.earned(in: model.state)
-                            HStack {
-                                Image(systemName: earned ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(earned ? Color.green : Color.secondary)
-                                VStack(alignment: .leading) {
-                                    Text(achievement.title)
-                                    Text(achievement.requirement).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(earned ? "+50" : "50").font(.caption).monospacedDigit()
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityValue(earned ? commerceText("已解鎖", "Unlocked") : commerceText("尚未解鎖", "Locked"))
-                        }
+        NothingPage(title: commerceText("成就", "Achievements")) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(LocalAchievementCatalog.points(for: model.state)) / 1000")
+                    .font(.title.monospacedDigit())
+                    .accessibilityLabel(commerceText("本機成就點數", "Local achievement points"))
+                Spacer()
+                Button(action: openOnline) {
+                    Image(systemName: "globe").font(.title3).frame(width: 44, height: 44)
+                }.accessibilityLabel(commerceText("開啟 Game Center（選用）", "Open Game Center (optional)"))
+            }
+            NothingLabel(commerceText("本機成就 · 排行榜尚未同步", "Local achievements · Rankings not synced"))
+            ForEach([LocalAchievement.Metric.seconds, .taps], id: \.self) { metric in
+                VStack(alignment: .leading, spacing: 6) {
+                    NothingLabel(metric == .seconds ? commerceText("時間", "Time") : commerceText("戳戳", "Pokes"))
+                    ForEach(LocalAchievementCatalog.all.filter { $0.metric == metric }) { achievement in
+                        let earned = achievement.earned(in: model.state)
+                        HStack {
+                            Text(achievement.title)
+                            Spacer(minLength: 12)
+                            Text(shortRequirement(achievement)).monospacedDigit()
+                            Image(systemName: earned ? "checkmark" : "circle").font(.caption).frame(width: 18).accessibilityHidden(true)
+                        }.font(.subheadline)
+                         .foregroundStyle(earned ? Color.white : Color.secondary)
+                         .frame(minHeight: 34).accessibilityElement(children: .combine)
+                         .accessibilityValue(earned ? commerceText("已解鎖", "Unlocked") : commerceText("尚未解鎖", "Locked"))
                     }
                 }
             }
-            .navigationTitle(commerceText("成就", "Achievements"))
-            .toolbar { ToolbarItem(placement: .confirmationAction) {
-                Button(commerceText("完成", "Done")) { dismiss() }
-            }}
         }
+    }
+    private func shortRequirement(_ achievement: LocalAchievement) -> String {
+        if achievement.metric == .taps { return achievement.threshold.formatted() }
+        if achievement.threshold < 3600 { return (achievement.threshold / 60).formatted() + commerceText(" 分鐘", " min") }
+        return (achievement.threshold / 3600).formatted() + commerceText(" 小時", " hr")
     }
 }

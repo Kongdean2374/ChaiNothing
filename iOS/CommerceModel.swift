@@ -40,6 +40,7 @@ final class CommerceModel: ObservableObject {
     func loadProducts() async {
         guard !loading else { return }
         loading = true
+        message = nil
         defer { loading = false }
         do {
             let values = try await Product.products(for: CommerceCatalog.all)
@@ -149,66 +150,74 @@ final class CommerceModel: ObservableObject {
 
 struct CommerceView: View {
     @ObservedObject var model: CommerceModel
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @State private var document: NothingLegalDocument?
+    private var missing: Int { CommerceCatalog.all.count - model.products.count }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text(commerceText("完全免費。付費是自願的，不會增加遊玩時間、戳戳數、排名或成就。", "Completely free. Payments are optional and do not increase time, taps, rankings or achievements."))
-                        .font(.footnote)
-                }
-                Section {
-                    ForEach(CommerceCatalog.tips, id: \.self) { id in
-                        purchaseRow(id, title: "Nothing")
-                    }
-                } header: { Text(commerceText("自願支持", "Optional support")) }
-                footer: { Text(commerceText("每次付款都是獨立的消耗型支持，沒有額外功能。", "Each tip is a separate consumable purchase with no extra features.")) }
-                Section {
-                    if model.plusActive { Label(commerceText("Nothing+ 已啟用", "Nothing+ active"), systemImage: "checkmark.circle") }
-                    purchaseRow(CommerceCatalog.monthly, title: commerceText("Nothing+ 月費", "Nothing+ Monthly"))
-                    purchaseRow(CommerceCatalog.yearly, title: commerceText("Nothing+ 年費", "Nothing+ Yearly"))
-                    purchaseRow(CommerceCatalog.lifetime, title: commerceText("Nothing+ 永久版", "Nothing+ Lifetime"))
-                } header: { Text("Nothing+") }
-                footer: {
-                    Text(commerceText("解鎖色彩與字型。月費與年費會自動續訂，可在 Apple 帳號管理或取消；永久版不會續訂。買斷不會自動取消既有訂閱。", "Unlock colors and fonts. Monthly and yearly subscriptions renew automatically; manage or cancel in your Apple Account. Lifetime is a one-time purchase and does not cancel existing subscriptions."))
-                }
-                Section {
-                    Button(commerceText("恢復購買", "Restore Purchases")) { Task { await model.restore() } }.disabled(model.busy)
-                    Button(commerceText("管理訂閱", "Manage Subscriptions")) {
-                        if let url = URL(string: "https://apps.apple.com/account/subscriptions") { openURL(url) }
-                    }
-                    Link(commerceText("使用條款", "Terms of Use"), destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
-                    Button(commerceText("重新載入商品", "Reload Products")) { Task { await model.loadProducts() } }.disabled(model.loading)
-                    if model.loading || model.busy { ProgressView() }
-                    if let message = model.message { Text(message).font(.footnote) }
-                    if model.ledgerIssue { Text(commerceText("本機消費紀錄無法驗證或保存，購買已暫停。", "Local spending record unavailable; purchases paused.")).font(.footnote).foregroundStyle(.orange) }
+        NothingPage(title: commerceText("商店", "Store")) {
+            VStack(alignment: .leading, spacing: 5) {
+                NothingLabel(commerceText("自願浪費。", "Waste voluntarily."))
+                let test = model.formattedTotals(production: false)
+                if !test.isEmpty { NothingLabel(commerceText("測試交易：", "Test purchases: ") + test.joined(separator: " · ")) }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Nothing").font(.headline)
+                NothingLabel(commerceText("一次性支持，沒有額外功能。", "One-time support. No extra features."))
+                ForEach(CommerceCatalog.tips, id: \.self) { id in
+                    if let product = model.products[id] { purchaseRow(product, title: nil) }
                 }
             }
-            .navigationTitle(commerceText("商店", "Store"))
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(commerceText("完成", "Done")) { dismiss() } } }
-            .task { await model.loadProducts() }
-        }
-    }
-    @ViewBuilder
-    private func purchaseRow(_ id: String, title: String) -> some View {
-        if let product = model.products[id] {
-            Button {
-                Task { await model.purchase(product) }
-            } label: {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(title).foregroundStyle(.primary)
-                    Spacer()
-                    Text(product.displayPrice).monospacedDigit()
+                    Text("Nothing+").font(.headline)
+                    if model.plusActive { Image(systemName: "checkmark").font(.caption).accessibilityLabel(commerceText("已啟用", "Active")) }
                 }
-            }.disabled(model.busy || model.ledgerIssue)
-        } else {
-            HStack {
-                Text(title)
-                Spacer()
-                Text("—").foregroundStyle(.secondary)
-            }.foregroundStyle(.secondary)
-        }
+                NothingLabel(commerceText("色彩、字型。", "Colors and fonts."))
+                if let product = model.products[CommerceCatalog.monthly] { purchaseRow(product, title: commerceText("月費", "Monthly")) }
+                if let product = model.products[CommerceCatalog.yearly] { purchaseRow(product, title: commerceText("年費", "Yearly")) }
+                if let product = model.products[CommerceCatalog.lifetime] { purchaseRow(product, title: commerceText("永久版", "Lifetime")) }
+                NothingLabel(commerceText("月費與年費自動續訂；可在 Apple 帳號取消。永久版一次付費，不會取消既有訂閱。", "Monthly and yearly plans auto-renew; cancel in your Apple Account. Lifetime is a one-time payment and does not cancel existing subscriptions."))
+            }
+            if model.loading || model.busy {
+                ProgressView().frame(maxWidth: .infinity).accessibilityLabel(commerceText("處理中", "Loading"))
+            }
+            if missing > 0 && !model.loading {
+                Button { Task { await model.loadProducts() } } label: {
+                    NothingRow {
+                        Text(commerceText("商品未載入", "Products unavailable"))
+                        Spacer()
+                        Text("\(model.products.count)/\(CommerceCatalog.all.count)").monospacedDigit()
+                        Image(systemName: "arrow.clockwise")
+                    }.font(.footnote).foregroundStyle(.secondary)
+                }.accessibilityHint(commerceText("重新載入商品", "Reload Products"))
+            }
+            if let message = model.message { NothingLabel(message) }
+            if model.ledgerIssue {
+                Text(commerceText("消費紀錄無法驗證，購買已暫停。", "Spending record unavailable; purchases paused.")).font(.footnote).foregroundStyle(.orange)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Button(commerceText("恢復購買", "Restore Purchases")) { Task { await model.restore() } }.disabled(model.busy).frame(minHeight: 44, alignment: .leading)
+                Button(commerceText("管理訂閱", "Manage Subscriptions")) {
+                    openURL(URL(string: "https://apps.apple.com/account/subscriptions")!)
+                }.frame(minHeight: 44, alignment: .leading)
+                HStack(spacing: 20) {
+                    ForEach(NothingLegalDocument.allCases) { item in
+                        Button(item.title) { document = item }.frame(minHeight: 44)
+                    }
+                }.font(.footnote).foregroundStyle(.secondary)
+            }
+        }.fullScreenCover(item: $document) { NothingLegalView(document: $0) }
+         .task { await model.loadProducts() }
+    }
+    private func purchaseRow(_ product: Product, title: String?) -> some View {
+        Button { Task { await model.purchase(product) } } label: {
+            NothingRow {
+                if let title { Text(title); Spacer() }
+                Text(product.displayPrice).monospacedDigit()
+                if title == nil { Spacer() }
+            }
+        }.disabled(model.busy || model.ledgerIssue)
+         .accessibilityLabel((title ?? "Nothing") + " " + product.displayPrice)
     }
 }

@@ -37,5 +37,7 @@ class ReleaseMetadata(unittest.TestCase):
                 folder = app / (lang + ".lproj")
                 folder.mkdir()
                 (folder / "Localizable.strings").write_text('"test" = "test";')
+                (folder / "privacy.md").write_text("Privacy")
+                (folder / "terms.md").write_text("Terms")
             info.validate_bundle(app)
 if __name__=="__main__": unittest.main()

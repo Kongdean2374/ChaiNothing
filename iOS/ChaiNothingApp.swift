@@ -14,7 +14,6 @@ struct ChaiNothingApp: App {
 final class PlayModel: ObservableObject {
     @Published private(set) var state = PlayState()
     @Published private(set) var storageIssue = false
-    @Published private(set) var didPoke = false
     private var engine = PlayEngine()
     private let store = LocalStore()
     private let origin = ContinuousClock.now
@@ -70,7 +69,6 @@ final class PlayModel: ObservableObject {
         guard engine.active, count > 0 else { return }
         engine.poke(count: Int64(count))
         state = engine.state
-        didPoke = true
         let now = tick()
         if haptics && now - lastHaptic >= 50_000_000 {
             feedback.impactOccurred()
@@ -113,6 +111,10 @@ struct ContentView: View {
     @State private var showAchievements = false
     @State private var requestedOnline = false
     @State private var settings = false
+    @State private var pulse: Int64 = 0
+    @State private var pulseCount = 0
+    @State private var pulseVisible = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var displayColor: Color {
@@ -134,76 +136,81 @@ struct ContentView: View {
         default: return .monospaced
         }
     }
+    private func poke(_ count: Int) {
+        let before = model.state.taps
+        model.poke(count, haptics: haptics)
+        let delta = model.state.taps - before
+        guard delta > 0 else { return }
+        pulseCount = Int(delta)
+        pulse &+= 1
+        pulseVisible = true
+    }
+    private var spending: String {
+        if commerce.ledgerIssue { return "—" }
+        let totals = commerce.formattedTotals(production: true)
+        if commerce.ledger.missingAmount(production: true) {
+            return totals.isEmpty ? "—" : totals.joined(separator: " · ") + "…"
+        }
+        return totals.isEmpty ? (commerce.checked ? "0" : "—") : totals.joined(separator: " · ")
+    }
+    private func toolbarButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .light))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 32) {
-                VStack(spacing: 8) {
-                    Text(commerceText("你浪費的時間", "Time wasted"))
-                        .foregroundStyle(.gray)
-                    Text(model.displayTime).font(.system(.largeTitle, design: displayFont)).monospacedDigit()
-                }
-                VStack(spacing: 8) {
-                    Text(commerceText("戳戳。", "Poke.")).font(.system(.title2, design: displayFont))
-                    if model.didPoke {
-                        Text(commerceText("你戳了一下。", "You poked.")).foregroundStyle(.gray)
-                    }
-                    Text(model.state.taps.formatted()).monospacedDigit().foregroundStyle(.gray)
-                }
-                VStack(spacing: 8) {
-                    Text(commerceText("你浪費的金錢", "Money wasted")).foregroundStyle(.gray)
-                    if commerce.ledgerIssue {
-                        Text("—").font(.title2)
-                        Text(commerceText("消費紀錄無法驗證", "Spending record unavailable")).font(.caption).foregroundStyle(.orange)
-                    } else {
-                        let live = commerce.formattedTotals(production: true)
-                        let test = commerce.formattedTotals(production: false)
-                        Text(live.isEmpty ? (commerce.checked ? "0" : "—") : live.joined(separator: " · "))
-                            .font(.system(.title2, design: displayFont)).minimumScaleFactor(0.5)
-                        if commerce.ledger.missingAmount(production: true) {
-                            Text(commerceText("部分交易金額未知", "Some transaction amounts unknown")).font(.caption).foregroundStyle(.gray)
-                        }
-                        if !test.isEmpty {
-                            Text(commerceText("測試交易：", "Test purchases: ") + test.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(.gray)
-                        }
-                    }
-                }
-                if model.storageIssue {
-                    Text(commerceText("存檔暫時無法驗證或保存。", "Save unavailable or unverified."))
-                        .font(.caption).foregroundStyle(.orange)
-                }
-            }
-            .padding()
-            .foregroundStyle(displayColor)
-            .allowsHitTesting(false)
-            TouchSurface { model.poke($0, haptics: haptics) }
-                .accessibilityLabel(Text(commerceText("戳戳", "Poke")))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { model.poke(1, haptics: haptics) }
-            VStack {
-                HStack {
-                    Button { showAchievements = true } label: {
-                        Image(systemName: "trophy").font(.title3).padding(14)
-                    }
-                    .accessibilityLabel(Text(commerceText("排行榜與成就", "Leaderboards and achievements")))
-                    if let name = gameCenter.displayName {
-                        Text(name).font(.caption).lineLimit(1)
-                    }
-                    Spacer()
-                    Button { showStore = true } label: {
-                        Image(systemName: "cart").font(.title3).padding(14)
-                    }
-                    .accessibilityLabel(Text(commerceText("商店", "Store")))
-                    Button { settings = true } label: {
-                        Image(systemName: "gearshape").font(.title3).padding(14)
-                    }
-                    .accessibilityLabel(Text(commerceText("設定", "Settings")))
-                }
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                toolbarButton("trophy", label: commerceText("成就", "Achievements")) { showAchievements = true }
                 Spacer()
-            }
-            .foregroundStyle(.gray)
-            .padding(.horizontal, 8)
+                if model.storageIssue || commerce.ledgerIssue || commerce.ledger.missingAmount(production: true) {
+                    Button { settings = true } label: {
+                        Image(systemName: "exclamationmark.circle").frame(width: 44, height: 44)
+                    }.accessibilityLabel(commerceText("紀錄需要確認", "Records need attention"))
+                }
+                toolbarButton("cart", label: commerceText("商店", "Store")) { showStore = true }
+                toolbarButton("gearshape", label: commerceText("設定", "Settings")) { settings = true }
+            }.foregroundStyle(.secondary).padding(.horizontal, 16)
+            ZStack {
+                VStack(spacing: 18) {
+                    Text(model.displayTime)
+                        .font(.system(size: 48, weight: .regular, design: displayFont))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.35)
+                        .accessibilityLabel(commerceText("你浪費的時間", "Time wasted"))
+                        .accessibilityValue(model.displayTime)
+                    Text(model.state.taps.formatted())
+                        .font(.system(size: 26, weight: .regular, design: displayFont))
+                        .monospacedDigit().foregroundStyle(displayColor.opacity(0.75))
+                        .accessibilityLabel(commerceText("累計戳擊", "Total pokes"))
+                        .accessibilityValue(model.state.taps.formatted())
+                        .overlay(alignment: .trailing) {
+                            if pulseVisible {
+                                Text("+\(pulseCount)").font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary).fixedSize().offset(x: 34)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                    Text(spending)
+                        .font(.system(size: 18, weight: .regular, design: displayFont))
+                        .monospacedDigit().lineLimit(2).minimumScaleFactor(0.5)
+                        .foregroundStyle(displayColor.opacity(0.62))
+                        .accessibilityLabel(commerceText("你浪費的金錢", "Money wasted"))
+                        .accessibilityValue(spending)
+                }.foregroundStyle(displayColor).padding(.horizontal, 48).allowsHitTesting(false)
+                TouchSurface { poke($0) }
+                    .accessibilityLabel(Text(commerceText("戳戳", "Poke")))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { poke(1) }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .task(id: pulse) {
+            guard pulseVisible else { return }
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            if reduceMotion { pulseVisible = false }
+            else { withAnimation(.easeOut(duration: 0.12)) { pulseVisible = false } }
         }
         .preferredColorScheme(.dark)
         .onAppear { commerce.start() }
@@ -214,8 +221,8 @@ struct ContentView: View {
                 if scenePhase == .active { await commerce.refreshEntitlements() }
             }
         }
-        .sheet(isPresented: $showStore) { CommerceView(model: commerce) }
-        .sheet(isPresented: $showAchievements, onDismiss: {
+        .fullScreenCover(isPresented: $showStore) { CommerceView(model: commerce) }
+        .fullScreenCover(isPresented: $showAchievements, onDismiss: {
             guard requestedOnline else { return }
             requestedOnline = false
             gameCenter.open()
@@ -233,38 +240,8 @@ struct ContentView: View {
         } message: {
             Text(commerceText("請確認網路連線與 Game Center 登入。", "Check your connection and Game Center sign-in."))
         }
-        .sheet(isPresented: $settings) {
-            NavigationStack {
-                Form {
-                    Toggle(commerceText("震動回饋", "Haptics"), isOn: $haptics)
-                    Toggle(commerceText("防止自動鎖定", "Keep screen awake"), isOn: $keepAwake)
-                    Section("Nothing+") {
-                        if commerce.plusActive {
-                            Picker(commerceText("文字色彩", "Text color"), selection: $selectedColor) {
-                                Text(commerceText("白色", "White")).tag("white")
-                                Text(commerceText("薄荷綠", "Mint")).tag("mint")
-                                Text(commerceText("青色", "Cyan")).tag("cyan")
-                                Text(commerceText("橘色", "Orange")).tag("orange")
-                                Text(commerceText("粉色", "Pink")).tag("pink")
-                            }
-                            Picker(commerceText("字型", "Font"), selection: $selectedFont) {
-                                Text(commerceText("等寬", "Monospaced")).tag("mono")
-                                Text(commerceText("圓體", "Rounded")).tag("rounded")
-                                Text(commerceText("襯線", "Serif")).tag("serif")
-                                Text(commerceText("系統", "System")).tag("system")
-                            }
-                        } else {
-                            Text(commerceText("Nothing+ 可解鎖色彩及字型。請由商店購買或恢復購買。", "Nothing+ unlocks colors and fonts. Purchase or restore in the store."))
-                                .font(.footnote)
-                        }
-                    }
-                    Text("Nothing. " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")).foregroundStyle(.secondary)
-                }
-                .navigationTitle(commerceText("設定", "Settings"))
-                .toolbar { ToolbarItem(placement: .confirmationAction) {
-                    Button(commerceText("完成", "Done")) { settings = false }
-                }}
-            }
+        .fullScreenCover(isPresented: $settings) {
+            NothingSettings(model: commerce, storageIssue: model.storageIssue)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             model.setActive(phase == .active)
