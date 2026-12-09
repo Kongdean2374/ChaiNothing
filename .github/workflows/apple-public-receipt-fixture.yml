@@ -1,0 +1,27 @@
+name: Apple Public Receipt Fixture
+on:
+  push:
+    branches: [integration/apple-official-receipt-fixture]
+    paths: ['Backend/scripts/apple-public-receipt-fixture.mjs', '.github/workflows/apple-public-receipt-fixture.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Independently download official public example and root
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          curl --proto '=https' --fail --silent --show-error --max-time 30 --max-filesize 1000000 'https://developer.apple.com/documentation/devicecheck/attestation-object-validation-guide.md' -o "$work/guide.md"
+          curl --proto '=https' --fail --silent --show-error --max-time 20 --max-filesize 8192 'https://www.apple.com/certificateauthority/AppleRootCA-G3.cer' -o "$work/root.der"
+          node Backend/scripts/apple-public-receipt-fixture.mjs "$work/guide.md" "$work/root.der"
