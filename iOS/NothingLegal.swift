@@ -10,8 +10,7 @@ enum NothingLegalDocument: String, CaseIterable, Identifiable {
         }
     }
     var onlineURL: URL {
-        let lang = AppLanguage.isChinese(Bundle.main.preferredLocalizations) ? "zh-Hant" : "en"
-        return URL(string: "https://github.com/Kongdean2374/ChaiNothing/blob/main/docs/" + lang + "/" + rawValue + ".md")!
+        NothingWebsite.url(for: rawValue)
     }
     func body(bundle: Bundle = .main) -> String? {
         guard let url = bundle.url(forResource: rawValue, withExtension: "md"),

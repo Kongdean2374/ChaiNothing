@@ -56,6 +56,12 @@ struct NothingSettings: View {
                         NothingRow { Text(item.title); Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
                     }
                 }
+                Link(destination: NothingWebsite.url()) {
+                    NothingRow { Text(commerceText("官網", "Official Website")); Spacer(); Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary) }
+                }
+                Link(destination: NothingWebsite.url(for: "support")) {
+                    NothingRow { Text(commerceText("支援", "Support")); Spacer(); Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary) }
+                }
                 Link(destination: URL(string: "mailto:a0908259159@icloud.com")!) {
                     NothingRow { Text(commerceText("聯絡", "Contact")); Spacer(); Image(systemName: "envelope").font(.caption).foregroundStyle(.secondary) }
                 }
