@@ -8,7 +8,8 @@ import UIKit
 final class CommerceModel: ObservableObject {
     @Published private(set) var products: [String: Product] = [:]
     @Published private(set) var ledger = SpendingLedger()
-    @Published private(set) var plusActive = false
+    @Published private(set) var plusAccess = PlusPurchaseAccess()
+    var plusActive: Bool { plusAccess.active }
     @Published private(set) var busy = false
     @Published private(set) var loading = false
     @Published private(set) var ledgerIssue = false
@@ -169,18 +170,25 @@ final class CommerceModel: ObservableObject {
         }
     }
 
-    func refreshEntitlements() async {
+    @discardableResult
+    func refreshEntitlements() async -> Bool {
         entitlementRevision += 1
         let revision = entitlementRevision
-        var entitled = false
+        var access = PlusPurchaseAccess()
         for await result in StoreKit.Transaction.currentEntitlements {
-            guard case .verified(let t) = result,
-                  CommerceCatalog.plus.contains(t.productID),
-                  t.revocationDate == nil, !t.isUpgraded else { continue }
-            entitled = true
+            switch result {
+            case .verified(let t):
+                access.observe(productID: t.productID, verified: true,
+                               revoked: t.revocationDate != nil, upgraded: t.isUpgraded)
+            case .unverified(let t, _):
+                access.observe(productID: t.productID, verified: false,
+                               revoked: false, upgraded: false)
+            }
         }
-        guard revision == entitlementRevision else { return }
-        plusActive = entitled
+        guard revision == entitlementRevision, !Task.isCancelled else { return false }
+        access.checked = true
+        plusAccess = access
+        return true
     }
 
     func refresh() async {
@@ -199,6 +207,17 @@ final class CommerceModel: ObservableObject {
         busy = true
         message = nil
         defer { busy = false }
+        // UI disabling alone is not sufficient. Re-read verified current
+        // entitlements under the purchase lock immediately before StoreKit.
+        if CommerceCatalog.plus.contains(product.id) {
+            guard await refreshEntitlements(), plusAccess.canPurchase(product.id) else {
+                message = plusAccess.lifetimeOwned
+                    ? commerceText("永久版已購買，無須再次購買 Nothing+。", "Lifetime is already owned. No additional Nothing+ purchase is needed.")
+                    : commerceText("尚未確認購買權限，請稍後重試或恢復購買。", "Purchase access could not be confirmed. Retry or restore purchases.")
+                return
+            }
+        }
+        guard !Task.isCancelled else { return }
         do {
             switch try await product.purchase() {
             case .success(let result):
@@ -256,9 +275,12 @@ struct CommerceView: View {
                     if model.plusActive { Image(systemName: "checkmark").font(.caption).accessibilityLabel(commerceText("已啟用", "Active")) }
                 }
                 NothingLabel(commerceText("色彩、字型。", "Colors and fonts."))
-                if let product = model.products[CommerceCatalog.monthly] { purchaseRow(product, title: commerceText("月費", "Monthly")) }
-                if let product = model.products[CommerceCatalog.yearly] { purchaseRow(product, title: commerceText("年費", "Yearly")) }
-                if let product = model.products[CommerceCatalog.lifetime] { purchaseRow(product, title: commerceText("永久版", "Lifetime")) }
+                plusRow(CommerceCatalog.monthly, title: commerceText("月費", "Monthly"))
+                plusRow(CommerceCatalog.yearly, title: commerceText("年費", "Yearly"))
+                plusRow(CommerceCatalog.lifetime, title: commerceText("永久版", "Lifetime"))
+                if model.plusAccess.lifetimeOwned {
+                    NothingLabel(commerceText("永久版已包含全部 Nothing+ 功能。若先前有訂閱，請前往管理訂閱關閉自動續訂。", "Lifetime includes all Nothing+ features. If you previously subscribed, turn off auto-renewal in Manage Subscriptions."))
+                }
                 NothingLabel(commerceText("月費與年費自動續訂；可在 Apple 帳號取消。永久版一次付費，不會取消既有訂閱。", "Monthly and yearly plans auto-renew; cancel in your Apple Account. Lifetime is a one-time payment and does not cancel existing subscriptions."))
             }
             if model.loading || model.busy || model.diagnosing {
@@ -316,7 +338,24 @@ struct CommerceView: View {
                 }.font(.footnote).foregroundStyle(.secondary)
             }
         }.fullScreenCover(item: $document) { NothingLegalView(document: $0) }
-         .task { await model.loadProducts() }
+         .task {
+            await model.refreshEntitlements()
+            await model.loadProducts()
+         }
+    }
+    @ViewBuilder
+    private func plusRow(_ id: String, title: String) -> some View {
+        if model.plusAccess.includedByLifetime(id) {
+            NothingRow {
+                Text(title)
+                Spacer()
+                Text(commerceText("已購買", "Purchased"))
+                Image(systemName: "checkmark").font(.caption)
+            }.foregroundStyle(.secondary)
+             .accessibilityElement(children: .combine)
+        } else if let product = model.products[id] {
+            purchaseRow(product, title: title)
+        }
     }
     private func purchaseRow(_ product: Product, title: String?) -> some View {
         Button { Task { await model.purchase(product) } } label: {
@@ -325,7 +364,7 @@ struct CommerceView: View {
                 Text(product.displayPrice).monospacedDigit()
                 if title == nil { Spacer() }
             }
-        }.disabled(model.busy || model.ledgerIssue || model.diagnosing)
+        }.disabled(model.busy || model.ledgerIssue || model.diagnosing || !model.plusAccess.canPurchase(product.id))
          .accessibilityLabel((title ?? "Nothing") + " " + product.displayPrice)
     }
 }
