@@ -1,4 +1,5 @@
 import {writeFile} from 'node:fs/promises';
+import {ownerTables} from '../src/owner-database.mjs';
 const account=process.env.CLOUDFLARE_ACCOUNT_ID,id=process.env.CHAINOTHING_D1_ID,token=process.env.CLOUDFLARE_API_TOKEN,expected=process.env.CHAINOTHING_EXPECTED_VERSION;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i,name='chai-nothing';
 if(!/^[a-f0-9]{32}$/i.test(account||'')||!uuid.test(id||'')||!uuid.test(expected||'')||!token)throw Error('Missing deployment guard configuration');
@@ -21,7 +22,12 @@ if(!Array.isArray(versions)||versions.length!==1||versions[0].version_id!==expec
 const tables=await cf('/d1/database/'+id+'/query',{sql:"SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",params:[]});
 const rows=tables?.[0]?.results;
 const allowed=new Set(['_cf_KV','d1_migrations','players','devices','sync_budget','sync_commands','sync_challenges','challenged_sync_commands','enrollment_challenges','enrollment_issue_commands','device_receipts','enrollment_commit_commands','player_moderation','review_commands','moderation_commands','publication_state','publication_budget']);
+for(const table of ownerTables)allowed.add(table);
 if(!Array.isArray(rows)||!rows.some(r=>r.name==='players')||rows.some(r=>!allowed.has(r.name)))throw Error('Unexpected schema');
+const totals=await cf('/d1/database/'+id+'/query',{sql:'SELECT (SELECT count(*) FROM players) AS player_count, (SELECT count(*) FROM devices) AS device_count',params:[]});
+const counts=totals?.[0]?.results?.[0];
+if(!Number.isSafeInteger(counts?.player_count)||!Number.isSafeInteger(counts?.device_count))throw Error('Unable to verify production aggregate counts');
+console.log(JSON.stringify({productionPlayers:counts.player_count,productionDevices:counts.device_count,ownerTablesPresent:rows.filter(r=>ownerTables.includes(r.name)).length}));
 const config={name,main:'src/worker.mjs',compatibility_date:'2026-12-07',compatibility_flags:['nodejs_compat'],workers_dev:false,preview_urls:false,d1_databases:[{binding:'DB',database_name:name,database_id:id,migrations_dir:'migrations'}]};
 await writeFile('wrangler.generated.json',JSON.stringify(config,null,2)+'\n',{mode:0o600});
 console.log('Existing private foundation version and dedicated DB verified; no public routes configured.');

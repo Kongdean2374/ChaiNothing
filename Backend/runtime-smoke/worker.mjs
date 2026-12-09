@@ -5,6 +5,7 @@ import {makeGameCenterResolver,makeAppAttestChainVerifier} from '../src/apple-tr
 import {makePinnedCMSVerifier} from '../src/cms-receipt-verifier.mjs';
 import {makeReceiptVerifier} from '../src/app-attest-receipt.mjs';
 import worker from '../src/worker.mjs';
+import {ownerDatabase} from '../src/owner-database.mjs';
 import fixture from './generated-fixture.mjs';
 import {exerciseCompetition} from './competition-e2e.mjs';
 
@@ -36,6 +37,14 @@ export default {async fetch(req,env){
   const res=await worker.fetch(new Request('https://localhost/v1/enroll',{method:'POST'}));
   ensure(res.status===503,'production enrollment disabled');
   const competition=await exerciseCompetition(env.DB);
-  return Response.json({ok:true,competition});
+  const count=async table=>(await env.DB.prepare('SELECT count(*) AS n FROM '+table).first()).n;
+  const before=await count('players'),devicesBefore=await count('devices');
+  const ownerBefore=await count('owner_players');
+  const ownerCompetition=await exerciseCompetition(ownerDatabase(env.DB),{inspectCounter:id=>env.DB.prepare('SELECT assertion_counter FROM owner_devices WHERE player_id=?').bind(id).first()});
+  ensure(await count('players')===before&&await count('devices')===devicesBefore,'owner cannot alter production totals');
+  ensure(await count('owner_players')===ownerBefore+1,'owner enrollment isolated');
+  ensure((await worker.fetch(new Request('https://localhost/owner-test/v1/status',{method:'POST'}),env)).status===404,'owner closed by default');
+  ensure((await worker.fetch(new Request('https://localhost/v1/status',{method:'POST'}),{...env,PRIVATE_ACCEPTANCE:'enabled'})).status===503,'public still closed');
+  return Response.json({ok:true,competition,ownerCompetition,ownerIsolation:true});
  }catch(e){return Response.json({ok:false,stage:String(e.message).slice(0,200)},{status:500});}
 }};
