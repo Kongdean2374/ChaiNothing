@@ -26,7 +26,7 @@ final class CompetitionSyncRunner {
     private var busy = false
     init(dependencies: Dependencies) { deps = dependencies }
     convenience init(api: CompetitionAPI, snapshot: @escaping () throws -> PlayState) {
-        let store = CompetitionCheckpointStore()
+        let store = CompetitionCheckpointStore(ownerMode: api.ownerMode)
         self.init(dependencies: Dependencies(load: { try store.load() }, save: { try store.save($0) },
             snapshot: snapshot,
             proof: { try await GameCenterIdentityProof.fetchForCompetition() },
