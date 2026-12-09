@@ -36,7 +36,7 @@ const receipt=encoder.encode('synthetic-receipt-not-apple');
 const chain=[Uint8Array.of(1),Uint8Array.of(2)];
 // CI ONLY. Actual Game Center RSA and assertion EC signatures, real D1 SQL,
 // synthetic enrollment trust dependency. Never deploy this worker/config.
-export async function exerciseCompetition(db){
+export async function exerciseCompetition(db,{inspectCounter=async playerId=>db.prepare('SELECT assertion_counter FROM devices WHERE player_id=?').bind(playerId).first()}={}){
  let now=Date.now();
  const playerId='T:ci-'+crypto.randomUUID();
  const gc=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:Uint8Array.of(1,0,1),hash:'SHA-256'},false,['sign','verify']);
@@ -92,7 +92,7 @@ export async function exerciseCompetition(db){
  check((await call('/v1/sync',sync)).status!==200,'sync replay');
  const saved=await call('/v1/status',current);
  check(saved.status===200&&saved.body.sequence===1&&saved.body.elapsedMs===10000&&saved.body.taps===17,'exact totals persisted once');
- const d=await db.prepare('SELECT assertion_counter FROM devices WHERE player_id=?').bind(playerId).first();
+ const d=await inspectCounter(playerId);
  check(d?.assertion_counter===1,'counter persisted');
  return {enrollment:true,sync:true,replayRejected:true,tamperRejected:true,exactTotals:true,syntheticTrust:true};
 }
