@@ -64,9 +64,11 @@ try {
  const read=(b,o)=>{const tag=b[o++];let n=b[o++];if(n&128){const k=n&127;n=0;for(let i=0;i<k;i++)n=n*256+b[o++];}if(o+n>b.length)throw Error('DER bounds');return {tag,value:b.subarray(o,o+n),next:o+n};};
  const list=b=>{const a=[];for(let o=0;o<b.length;){const x=read(b,o);a.push(x);o=x.next;}return a;};
  const fields=list(read(payload,0).value).map(x=>list(x.value));
- const sd=list(read(list(read(receipt,0).value)[1].value,0).value);
- const si=list(list(sd.at(-1).value)[0].value);
- console.log(JSON.stringify({signedDataTags:sd.map(x=>x.tag),signerInfoTags:si.map(x=>x.tag),signedAttributeTags:si[3]?.tag===160?list(si[3].value).map(x=>list(x.value).map(y=>y.tag)):[]}));
+ // OpenSSL handles BER indefinite-length containers, unlike the strict DER reader.
+ const outerASN=ssl('asn1parse','-inform','DER','-in',p('receipt.der'),'-i').toString();
+ console.log('CMS structure (public fixture):');
+ console.log(outerASN.split('\n').filter(l=>/d=[0-4]\s/.test(l)).map(l=>l.replace(/(OCTET STRING|BIT STRING).*$/,'$1 [content omitted]')).slice(0,80).join('\n'));
+ console.log('CMS header tags: '+Buffer.from(receipt.slice(0,20)).toString('hex'));
  const certObjects=certs.map(c=>inspectCertificate(c.raw));
  const signObject=inspectCertificate(signer.raw);
  console.log(JSON.stringify({signerKind:signObject.kind,signerCurve:signObject.curve,chainLinks:await Promise.all(certObjects.map(async c=>({pin:pin(c.raw),signerIssuedBy:await certificateIssuedBy(signObject,c),issuedByRoot:await certificateIssuedBy(c,inspectCertificate(root))})))}));
