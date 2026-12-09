@@ -1,0 +1,141 @@
+name: ASC Catalog Audit (read only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read ChaiNothing catalog
+        env:
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          python3 - <<'PY'
+          import os, json, time, base64, re, tempfile, pathlib, subprocess
+          import urllib.request, urllib.parse, urllib.error
+          BASE="https://api.appstoreconnect.apple.com"
+          BUNDLE="cc.chaihome.nothing"
+          expected={"nothing.tip."+str(n) for n in (33,70,170,330,690)} | {"nothing.monthly","nothing.yearly","nothing.lifetime"}
+          def b64(v):
+              return base64.urlsafe_b64encode(v).rstrip(b"=").decode()
+          def encode(v):
+              return b64(json.dumps(v,separators=(",",":")).encode())
+          key=os.environ.pop("ASC_PRIVATE_KEY","").replace("\\n","\n").strip()
+          kid=os.environ.pop("ASC_KEY_ID","")
+          issuer=os.environ.pop("ASC_ISSUER_ID","")
+          if not key.startswith("-----BEGIN PRIVATE KEY-----") or not re.fullmatch(r"[A-Z0-9]{10}",kid) or not re.fullmatch(r"[a-fA-F0-9-]{36}",issuer):
+              raise SystemExit("Existing ASC credentials absent or invalid")
+          now=int(time.time())
+          unsigned=encode({"alg":"ES256","kid":kid,"typ":"JWT"})+"."+encode({"iss":issuer,"iat":now,"exp":now+600,"aud":"appstoreconnect-v1"})
+          with tempfile.TemporaryDirectory() as tmp:
+              p=pathlib.Path(tmp)/"key.p8"
+              p.touch(mode=0o600)
+              p.write_text(key+"\n")
+              del key
+              result=subprocess.run(["openssl","dgst","-sha256","-sign",str(p)],input=unsigned.encode(),capture_output=True)
+              if result.returncode: raise SystemExit("JWT signing failed")
+              der=result.stdout
+          if len(der)<8 or der[0]!=48 or der[1]!=len(der)-2: raise SystemExit("Unexpected signature format")
+          pos=2
+          raw=b""
+          for _ in range(2):
+              if der[pos]!=2: raise SystemExit("Unexpected signature integer")
+              n=der[pos+1]; pos+=2
+              raw+=int.from_bytes(der[pos:pos+n],"big").to_bytes(32,"big")
+              pos+=n
+          if pos!=len(der): raise SystemExit("Unexpected signature length")
+          token=unsigned+"."+b64(raw)
+          print("::add-mask::"+token)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def get(path,params=None):
+              url=path if path.startswith("https://") else BASE+path
+              parsed=urllib.parse.urlsplit(url)
+              if parsed.scheme!="https" or parsed.netloc!="api.appstoreconnect.apple.com" or not parsed.path.startswith(("/v1/","/v2/")):
+                  raise RuntimeError("Unexpected API URL")
+              if params: url+=("&" if parsed.query else "?")+urllib.parse.urlencode(params)
+              req=urllib.request.Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"},method="GET")
+              try:
+                  with opener.open(req,timeout=15) as resp: return json.load(resp)
+              except urllib.error.HTTPError as e: raise RuntimeError("HTTP "+str(e.code)) from None
+              except urllib.error.URLError: raise RuntimeError("Network error") from None
+          def items(path,params=None):
+              out=[]
+              for _ in range(20):
+                  page=get(path,params)
+                  data=page.get("data")
+                  if not isinstance(data,list): raise RuntimeError("Expected list")
+                  out.extend(data)
+                  path=page.get("links",{}).get("next")
+                  if not path: return out
+                  params=None
+              raise RuntimeError("Pagination incomplete")
+          def safe(label,fn):
+              try: return fn()
+              except (RuntimeError,ValueError,KeyError) as e:
+                  print(label+": unavailable ("+str(e)+")")
+                  return None
+          def attr(obj): return obj.get("attributes") or {}
+          def rid(obj): return urllib.parse.quote(str(obj["id"]),safe="")
+          def related(obj,rel): return obj.get("relationships",{}).get(rel,{}).get("links",{}).get("related")
+          def territories(label,av):
+              link=related(av,"availableTerritories")
+              if not link:
+                  print(label+" territory membership not verified")
+                  return
+              rows=safe(label+" territories",lambda:items(link))
+              if rows is not None: print(label+" territories="+str(len(rows))+" TWN="+str(any(t["id"]=="TWN" for t in rows)))
+          apps=[a for a in items("/v1/apps",{"filter[bundleId]":BUNDLE}) if attr(a).get("bundleId")==BUNDLE]
+          if len(apps)!=1: raise SystemExit("ASC bundle match count="+str(len(apps)))
+          app=apps[0]; root="/v1/apps/"+rid(app)
+          print("ASC bundle: "+BUNDLE+"; app ID: "+app["id"])
+          iaps=items(root+"/inAppPurchasesV2")
+          groups=items(root+"/subscriptionGroups")
+          subs=[]
+          for group in groups: subs.extend(items("/v1/subscriptionGroups/"+rid(group)+"/subscriptions"))
+          print("IAP count="+str(len(iaps))+" subscriptions="+str(len(subs)))
+          found=set()
+          for product in iaps+subs:
+              a=attr(product); pid=a.get("productId","(missing)")
+              found.add(pid)
+              sub=product.get("type")=="subscriptions"
+              prefix=("/v1/subscriptions/" if sub else "/v2/inAppPurchases/")+rid(product)
+              print(json.dumps({"productId":pid,"state":a.get("state"),"type":a.get("inAppPurchaseType","subscription" if sub else None),"period":a.get("subscriptionPeriod")},ensure_ascii=True))
+              loc=safe(pid+" legacy localization",lambda:items(prefix+("/subscriptionLocalizations" if sub else "/inAppPurchaseLocalizations")))
+              if loc is not None: print(pid+" legacy locales: "+json.dumps([{"locale":attr(l).get("locale"),"namePresent":bool(attr(l).get("name")),"descriptionPresent":bool(attr(l).get("description")),"state":attr(l).get("state")} for l in loc]))
+              versions=safe(pid+" versions",lambda:items(prefix+"/versions"))
+              if versions is not None:
+                  for v in versions:
+                      print(pid+" version: "+json.dumps({k:attr(v).get(k) for k in ("version","state")}))
+                      link=related(v,"localizations")
+                      if link:
+                          vl=safe(pid+" version locales",lambda:items(link))
+                          if vl is not None: print(pid+" version locales: "+json.dumps([attr(l).get("locale") for l in vl]))
+              av=safe(pid+" availability",lambda:get(prefix+("/subscriptionAvailability" if sub else "/inAppPurchaseAvailability")))
+              if av: territories(pid,av["data"])
+              if sub:
+                  plans=safe(pid+" plan availability",lambda:items(prefix+"/planAvailabilities"))
+                  if plans is not None:
+                      for plan in plans: territories(pid+" plan",plan)
+                  prices=safe(pid+" TWN prices",lambda:items(prefix+"/prices",{"filter[territory]":"TWN"}))
+                  if prices is not None: print(pid+" TWN price records="+str(len(prices)))
+              else:
+                  schedule=safe(pid+" price schedule",lambda:get(prefix+"/iapPriceSchedule"))
+                  if schedule:
+                      print(pid+" price schedule exists")
+                      for rel in ("manualPrices","automaticPrices"):
+                          link=related(schedule["data"],rel)
+                          if link:
+                              prices=safe(pid+" "+rel+" TWN",lambda:items(link,{"filter[territory]":"TWN"}))
+                              if prices is not None: print(pid+" "+rel+" TWN records="+str(len(prices)))
+          print("Expected matches="+str(len(expected & found))+"/8")
+          print("Missing IDs: "+json.dumps(sorted(expected-found)))
+          print("Extra IDs: "+json.dumps(sorted(found-expected)))
+          print("Read-only audit complete; unavailable fields are not verified.")
+          PY
