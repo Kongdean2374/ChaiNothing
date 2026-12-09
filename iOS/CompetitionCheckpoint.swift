@@ -156,7 +156,10 @@ struct CompetitionCheckpoint: Codable, Equatable {
 // Separate authenticated local file. A missing/corrupt checkpoint never resets
 // the guest play file, and does not silently re-enroll or overwrite a key.
 struct CompetitionCheckpointStore {
-    private let store = LocalStore(account: "competition-v1")
+    private let store: LocalStore
+    init(ownerMode: Bool = false) {
+        store = LocalStore(account: ownerMode ? "competition-owner-v1" : "competition-v1")
+    }
     func load() throws -> CompetitionCheckpoint? {
         let state = try store.loadValue(Optional<CompetitionCheckpoint>.self, defaultValue: nil)
         guard state?.valid != false else { throw CompetitionCheckpoint.Failure.invalid }
