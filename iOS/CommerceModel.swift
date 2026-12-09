@@ -2,6 +2,7 @@ import Foundation
 import StoreKit
 import SwiftUI
 import Combine
+import UIKit
 
 @MainActor
 final class CommerceModel: ObservableObject {
@@ -13,6 +14,8 @@ final class CommerceModel: ObservableObject {
     @Published private(set) var ledgerIssue = false
     @Published private(set) var checked = false
     @Published private(set) var message: String?
+    @Published private(set) var diagnosing = false
+    @Published private(set) var diagnosticReport = ""
     private let store = LocalStore(account: "commerce-v1")
     private var listener: Task<Void, Never>?
     private var refreshing = false
@@ -38,7 +41,7 @@ final class CommerceModel: ObservableObject {
     }
 
     func loadProducts() async {
-        guard !loading else { return }
+        guard !loading, !diagnosing else { return }
         loading = true
         message = nil
         defer { loading = false }
@@ -46,11 +49,90 @@ final class CommerceModel: ObservableObject {
             let values = try await Product.products(for: CommerceCatalog.all)
             products = Dictionary(uniqueKeysWithValues: values.map { ($0.id, $0) })
             if products.count != CommerceCatalog.all.count {
-                message = commerceText("部分商品暫時無法取得，請稍後重試。", "Some products are unavailable. Try again later.")
+                message = products.isEmpty
+                    ? commerceText("未取得任何商品，請執行商店診斷。", "No products returned. Run store diagnostics.")
+                    : commerceText("部分商品暫時無法取得，請稍後重試。", "Some products are unavailable. Try again later.")
             }
         } catch {
             message = commerceText("商店暫時無法連線。", "The store is temporarily unavailable.")
         }
+    }
+
+    // Read-only, on-demand diagnostics; no purchases, account identifiers or uploads.
+    func diagnoseStore() async {
+        guard !diagnosing, !loading, !busy else { return }
+        diagnosing = true
+        defer { diagnosing = false }
+        let ids = CommerceCatalog.all
+        let bundle = Bundle.main
+        var lines = [
+            "ChaiNothing StoreKit diagnostic v1",
+            "UTC: \(ISO8601DateFormatter().string(from: Date()))",
+            "Bundle ID: \(bundle.bundleIdentifier ?? "unknown")",
+            "Expected Bundle ID: cc.chaihome.nothing",
+            "Version: \(bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown")",
+            "Build: \(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown")",
+            "OS: \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "Can make payments: \(AppStore.canMakePayments)",
+            "Requested IDs (\(ids.count)): \(ids.joined(separator: ", "))"
+        ]
+        diagnosticReport = lines.joined(separator: "\n")
+        if let storefront = await Storefront.current {
+            lines.append("Storefront: \(storefront.countryCode) (ID: \(storefront.id))")
+        } else {
+            lines.append("Storefront: unavailable")
+        }
+        // Receipt contents are never read; the filename is only an environment hint.
+        lines.append("Receipt hint: \(bundle.appStoreReceiptURL?.lastPathComponent ?? "unavailable")")
+        let start = Date()
+        do {
+            let values = try await Product.products(for: ids)
+            let returned = values.map(\.id).sorted()
+            lines.append("StoreKit 2 batch: \(returned.count)/\(ids.count) in \(Self.elapsed(start))")
+            lines.append("Returned: \(returned.isEmpty ? "(none)" : returned.joined(separator: ", "))")
+            lines.append("Missing: \(ids.filter { !returned.contains($0) }.joined(separator: ", "))")
+            products = Dictionary(uniqueKeysWithValues: values.map { ($0.id, $0) })
+            message = returned.count == ids.count ? nil : commerceText("部分或全部商品未取得。", "Some or all products are unavailable.")
+        } catch {
+            lines.append("StoreKit 2 batch error (\(Self.elapsed(start))): \(Self.describe(error))")
+        }
+        diagnosticReport = lines.joined(separator: "\n")
+        // Individual requests are sequential and only run after an explicit user action.
+        for id in ids {
+            let start = Date()
+            do {
+                let values = try await Product.products(for: [id])
+                let matched = values.first { $0.id == id }
+                if let matched { products[id] = matched }
+                lines.append("SK2 \(id): \(matched == nil ? "EMPTY" : "OK") (\(Self.elapsed(start)))")
+            } catch {
+                lines.append("SK2 \(id): \(Self.describe(error)) (\(Self.elapsed(start)))")
+            }
+            diagnosticReport = lines.joined(separator: "\n")
+        }
+        lines.append("StoreKit 1 cross-check (read-only):")
+        diagnosticReport = lines.joined(separator: "\n")
+        let legacy = LegacyProductProbe()
+        lines.append(await legacy.query(ids))
+        lines.append("Final available IDs: \(products.keys.sorted().joined(separator: ", "))")
+        lines.append("Final count: \(products.count)/\(ids.count)")
+        if products.count == ids.count { message = nil }
+        lines.append("Complete. No purchase was attempted.")
+        diagnosticReport = lines.joined(separator: "\n")
+    }
+
+    private static func elapsed(_ start: Date) -> String {
+        String(format: "%.2fs", max(0, Date().timeIntervalSince(start)))
+    }
+
+    fileprivate nonisolated static func describe(_ error: Error) -> String {
+        let e = error as NSError
+        // Only domain/code and system descriptions; never include arbitrary userInfo.
+        var result = "\(e.domain) (\(e.code)): \(e.localizedDescription)"
+        if let underlying = e.userInfo[NSUnderlyingErrorKey] as? NSError {
+            result += " | underlying: \(underlying.domain) (\(underlying.code)): \(underlying.localizedDescription)"
+        }
+        return result
     }
 
     private func save(_ transaction: StoreKit.Transaction) -> Bool {
@@ -113,7 +195,7 @@ final class CommerceModel: ObservableObject {
     }
 
     func purchase(_ product: Product) async {
-        guard !busy, !ledgerIssue, CommerceCatalog.all.contains(product.id) else { return }
+        guard !busy, !diagnosing, !ledgerIssue, CommerceCatalog.all.contains(product.id) else { return }
         busy = true
         message = nil
         defer { busy = false }
@@ -132,7 +214,7 @@ final class CommerceModel: ObservableObject {
     }
 
     func restore() async {
-        guard !busy else { return }
+        guard !busy, !diagnosing else { return }
         busy = true
         message = nil
         defer { busy = false }
@@ -179,10 +261,10 @@ struct CommerceView: View {
                 if let product = model.products[CommerceCatalog.lifetime] { purchaseRow(product, title: commerceText("永久版", "Lifetime")) }
                 NothingLabel(commerceText("月費與年費自動續訂；可在 Apple 帳號取消。永久版一次付費，不會取消既有訂閱。", "Monthly and yearly plans auto-renew; cancel in your Apple Account. Lifetime is a one-time payment and does not cancel existing subscriptions."))
             }
-            if model.loading || model.busy {
+            if model.loading || model.busy || model.diagnosing {
                 ProgressView().frame(maxWidth: .infinity).accessibilityLabel(commerceText("處理中", "Loading"))
             }
-            if missing > 0 && !model.loading {
+            if missing > 0 && !model.loading && !model.diagnosing {
                 Button { Task { await model.loadProducts() } } label: {
                     NothingRow {
                         Text(commerceText("商品未載入", "Products unavailable"))
@@ -193,11 +275,37 @@ struct CommerceView: View {
                 }.accessibilityHint(commerceText("重新載入商品", "Reload Products"))
             }
             if let message = model.message { NothingLabel(message) }
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    Task { await model.diagnoseStore() }
+                } label: {
+                    NothingRow {
+                        Text(commerceText("商店診斷", "Store diagnostics"))
+                        Spacer()
+                        Image(systemName: "stethoscope")
+                    }.font(.footnote).foregroundStyle(.secondary)
+                }.disabled(model.loading || model.busy || model.diagnosing)
+                if !model.diagnosticReport.isEmpty {
+                    Text(verbatim: model.diagnosticReport)
+                        .font(.system(.caption2, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(commerceText("複製診斷報告", "Copy diagnostic report")) {
+                        UIPasteboard.general.setItems(
+                            [[ "public.utf8-plain-text": model.diagnosticReport ]],
+                            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)]
+                        )
+                    }.frame(minHeight: 44, alignment: .leading)
+                    if model.diagnosing {
+                        NothingLabel(commerceText("診斷進行中，完成後再複製。", "Diagnostics running; copy after completion."))
+                    }
+                }
+            }
             if model.ledgerIssue {
                 Text(commerceText("消費紀錄無法驗證，購買已暫停。", "Spending record unavailable; purchases paused.")).font(.footnote).foregroundStyle(.orange)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Button(commerceText("恢復購買", "Restore Purchases")) { Task { await model.restore() } }.disabled(model.busy).frame(minHeight: 44, alignment: .leading)
+                Button(commerceText("恢復購買", "Restore Purchases")) { Task { await model.restore() } }.disabled(model.busy || model.diagnosing).frame(minHeight: 44, alignment: .leading)
                 Button(commerceText("管理訂閱", "Manage Subscriptions")) {
                     openURL(URL(string: "https://apps.apple.com/account/subscriptions")!)
                 }.frame(minHeight: 44, alignment: .leading)
@@ -217,7 +325,54 @@ struct CommerceView: View {
                 Text(product.displayPrice).monospacedDigit()
                 if title == nil { Spacer() }
             }
-        }.disabled(model.busy || model.ledgerIssue)
+        }.disabled(model.busy || model.ledgerIssue || model.diagnosing)
          .accessibilityLabel((title ?? "Nothing") + " " + product.displayPrice)
+    }
+}
+
+
+// Legacy StoreKit is intentionally used only for the invalid-ID response.
+@MainActor
+private final class LegacyProductProbe: NSObject, SKProductsRequestDelegate {
+    private var request: SKProductsRequest?
+    private var completion: CheckedContinuation<String, Never>?
+    private var timeout: Task<Void, Never>?
+
+    func query(_ ids: [String]) async -> String {
+        await withCheckedContinuation { continuation in
+            completion = continuation
+            let req = SKProductsRequest(productIdentifiers: Set(ids))
+            request = req
+            req.delegate = self
+            timeout = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.finish("SK1 timed out (20s)")
+            }
+            req.start()
+        }
+    }
+
+    nonisolated func productsRequest(_ request: SKProductsRequest, didReceive response: SKProductsResponse) {
+        let valid = response.products.map(\.productIdentifier).sorted()
+        let invalid = response.invalidProductIdentifiers.sorted()
+        let result = "SK1 returned: \(valid.isEmpty ? "(none)" : valid.joined(separator: ", "))\nSK1 invalid IDs: \(invalid.isEmpty ? "(none)" : invalid.joined(separator: ", "))"
+        Task { @MainActor in self.finish(result) }
+    }
+
+    nonisolated func request(_ request: SKRequest, didFailWithError error: Error) {
+        let result = "SK1 error: \(CommerceModel.describe(error))"
+        Task { @MainActor in self.finish(result) }
+    }
+
+    private func finish(_ result: String) {
+        guard let continuation = completion else { return }
+        completion = nil
+        timeout?.cancel()
+        timeout = nil
+        request?.delegate = nil
+        request?.cancel()
+        request = nil
+        continuation.resume(returning: result)
     }
 }
