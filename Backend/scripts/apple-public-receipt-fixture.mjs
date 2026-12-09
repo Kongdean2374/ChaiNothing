@@ -54,6 +54,20 @@ try {
  if(signers.length!==1)throw Error('Sample signer count');
  const signer=new X509Certificate(signers[0]);
  const payload=readFileSync(p('payload.der'));
+ const cmsPrint=ssl('cms','-cmsout','-print','-inform','DER','-in',p('receipt.der')).toString();
+ // Public documentation fixture only. Print structural algorithm and tag details,
+ // not signatures, public key material, or receipt identity bytes.
+ console.log(cmsPrint.split('\n').filter(l=>/\b(version:|algorithm:|object:|eContentType:|contentType:|signedAttrs:|unsignedAttrs:|signerInfos:|digestAlgorithms:)/.test(l)).slice(-70).join('\n'));
+ const asn=ssl('asn1parse','-inform','DER','-in',p('payload.der'),'-i').toString();
+ console.log(asn.split('\n').map(l=>l.replace(/(OCTET STRING).*$/,'$1 [content omitted]')).slice(0,120).join('\n'));
+ // Show only public fixture app identifier, receipt type and creation timestamp.
+ const read=(b,o)=>{const tag=b[o++];let n=b[o++];if(n&128){const k=n&127;n=0;for(let i=0;i<k;i++)n=n*256+b[o++];}if(o+n>b.length)throw Error('DER bounds');return {tag,value:b.subarray(o,o+n),next:o+n};};
+ const list=b=>{const a=[];for(let o=0;o<b.length;){const x=read(b,o);a.push(x);o=x.next;}return a;};
+ const fields=list(read(payload,0).value).map(x=>list(x.value));
+ for(const field of fields){
+  const type=Number('0x'+field[0].value.toString('hex'));
+  console.log(JSON.stringify({field:type,version:field[1]?.value.toString('hex'),tag:field[2]?.tag,bytes:field[2]?.value.length,...([2,6,12].includes(type)?{text:field[2]?.value.toString('utf8')}: {})}));
+ }
  console.log(JSON.stringify({historicalCMSChain:true,signerFingerprint:pin(signer.raw),payloadBytes:payload.length,fixtureTime:new Date(stamp).toISOString()}));
  // Fixture pins derive from the independently OpenSSL-verified *public sample*
  // only. They must never be copied automatically to production.
