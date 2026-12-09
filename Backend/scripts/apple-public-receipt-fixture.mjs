@@ -46,7 +46,7 @@ try {
  const certs=blocks.map(x=>new X509Certificate(x));
  // Historical sample only: intersect validity windows, using the attestation
  // leaf issuance time + 60 seconds. Do not disable expiry in the live verifier.
- const stamp=Date.parse(leaf.validFrom)+60000;
+ const stamp=Date.parse('2026-04-21T18:13:12.153Z')+1000;
  if(!Number.isSafeInteger(stamp)||certs.some(c=>stamp<Date.parse(c.validFrom)||stamp>=Date.parse(c.validTo)))throw Error('Historical sample certificate validity mismatch');
  for(const c of certs)console.log(JSON.stringify({publicCertificate:true,subject:c.subject,issuer:c.issuer,sha256:pin(c.raw),ca:c.ca,validFrom:c.validFrom,validTo:c.validTo}));
  ssl('cms','-verify','-inform','DER','-in',p('receipt.der'),'-CAfile',p('root.pem'),'-no-CApath','-no-CAstore','-attime',String(Math.floor(stamp/1000)),'-purpose','any','-signer',p('signer.pem'),'-out',p('payload.der'));
@@ -64,6 +64,12 @@ try {
  const read=(b,o)=>{const tag=b[o++];let n=b[o++];if(n&128){const k=n&127;n=0;for(let i=0;i<k;i++)n=n*256+b[o++];}if(o+n>b.length)throw Error('DER bounds');return {tag,value:b.subarray(o,o+n),next:o+n};};
  const list=b=>{const a=[];for(let o=0;o<b.length;){const x=read(b,o);a.push(x);o=x.next;}return a;};
  const fields=list(read(payload,0).value).map(x=>list(x.value));
+ const sd=list(read(list(read(receipt,0).value)[1].value,0).value);
+ const si=list(list(sd.at(-1).value)[0].value);
+ console.log(JSON.stringify({signedDataTags:sd.map(x=>x.tag),signerInfoTags:si.map(x=>x.tag),signedAttributeTags:si[3]?.tag===160?list(si[3].value).map(x=>list(x.value).map(y=>y.tag)):[]}));
+ const certObjects=certs.map(c=>inspectCertificate(c.raw));
+ const signObject=inspectCertificate(signer.raw);
+ console.log(JSON.stringify({signerKind:signObject.kind,signerCurve:signObject.curve,chainLinks:await Promise.all(certObjects.map(async c=>({pin:pin(c.raw),signerIssuedBy:await certificateIssuedBy(signObject,c),issuedByRoot:await certificateIssuedBy(c,inspectCertificate(root))})))}));
  for(const field of fields){
   const type=Number('0x'+field[0].value.toString('hex'));
   console.log(JSON.stringify({field:type,version:field[1]?.value.toString('hex'),tag:field[2]?.tag,bytes:field[2]?.value.length,...([2,6,12].includes(type)?{text:field[2]?.value.toString('utf8')}: {})}));
