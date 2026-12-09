@@ -56,3 +56,21 @@ struct SpendingLedger: Codable, Equatable {
         records.values.contains { $0.production == production && !$0.revoked && ($0.price == nil || $0.currency == nil) }
     }
 }
+
+// Presentation only. The verified transaction environment always determines
+// the ledger partition. A receipt filename can select a test display, but
+// cannot confer an entitlement or turn test spending into real spending.
+enum SpendingDisplay {
+    static func production(verifiedAppEnvironment: Bool?, sandboxReceiptHint: Bool) -> Bool {
+        verifiedAppEnvironment ?? !sandboxReceiptHint
+    }
+    static func text(ledger: SpendingLedger, production: Bool, checked: Bool, issue: Bool) -> String {
+        guard !issue else { return "—" }
+        let values = ledger.totals(production: production).sorted { $0.key < $1.key }
+            .map { $0.value.formatted(.currency(code: $0.key)) }
+        if ledger.missingAmount(production: production) {
+            return values.isEmpty ? "—" : values.joined(separator: " · ") + "…"
+        }
+        return values.isEmpty ? (checked ? "0" : "—") : values.joined(separator: " · ")
+    }
+}

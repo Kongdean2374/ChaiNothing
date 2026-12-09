@@ -9,10 +9,12 @@ struct NothingSettings: View {
     @AppStorage("nothingPlusColor") private var color = "white"
     @AppStorage("nothingPlusFont") private var font = "mono"
     @State private var document: NothingLegalDocument?
+    @State private var showDiagnostics = false
+    @State private var showAbout = false
 
     var body: some View {
         NothingPage(title: commerceText("設定", "Settings")) {
-            VStack(spacing: 12) {
+            VStack(spacing: 4) {
                 Toggle(commerceText("震動", "Vibration"), isOn: $haptics).tint(.gray)
                 Toggle(commerceText("防止自動鎖定", "Keep screen awake"), isOn: $keepAwake).tint(.gray)
             }
@@ -44,19 +46,21 @@ struct NothingSettings: View {
                     } else { Image(systemName: "lock").foregroundStyle(.secondary) }
                 }
             }
-            if storageIssue || model.ledgerIssue || model.ledger.missingAmount(production: true) {
+            if storageIssue || model.ledgerIssue || model.ledger.missingAmount(production: model.displayProduction) {
                 VStack(alignment: .leading, spacing: 8) {
                     if storageIssue { Text(commerceText("存檔暫時無法驗證或保存。", "Save unavailable or unverified.")) }
                     if model.ledgerIssue { Text(commerceText("消費紀錄無法驗證，購買已暫停。", "Spending record unavailable; purchases paused.")) }
-                    if model.ledger.missingAmount(production: true) { Text(commerceText("部分交易金額未知", "Some transaction amounts unknown")) }
+                    if model.ledger.missingAmount(production: model.displayProduction) { Text(commerceText("部分交易金額未知", "Some transaction amounts unknown")) }
                 }.font(.footnote).foregroundStyle(.orange)
             }
             GameCenterAccountSection(gameCenter: gameCenter) { gameCenter.open($0) }
             if AttestDeviceDiagnostic.visible {
-                AttestDeviceDiagnosticView()
-                GameCenterProofDiagnosticView(gameCenter: gameCenter)
+                DisclosureGroup(commerceText("診斷", "Diagnostics"), isExpanded: $showDiagnostics) {
+                    AttestDeviceDiagnosticView()
+                    GameCenterProofDiagnosticView(gameCenter: gameCenter)
+                }.font(.subheadline).foregroundStyle(.secondary)
             }
-            VStack(alignment: .leading, spacing: 4) {
+            DisclosureGroup(commerceText("關於", "About"), isExpanded: $showAbout) {
                 ForEach(NothingLegalDocument.allCases) { item in
                     Button { document = item } label: {
                         NothingRow { Text(item.title); Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
@@ -71,8 +75,8 @@ struct NothingSettings: View {
                 Link(destination: URL(string: "mailto:a0908259159@icloud.com")!) {
                     NothingRow { Text(commerceText("聯絡", "Contact")); Spacer(); Image(systemName: "envelope").font(.caption).foregroundStyle(.secondary) }
                 }
-                NothingLabel("Nothing. " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")).padding(.top, 12)
-            }
+                NothingLabel("Nothing. " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"))
+            }.font(.subheadline).foregroundStyle(.secondary)
         }.fullScreenCover(item: $document) { NothingLegalView(document: $0) }
     }
 }

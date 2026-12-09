@@ -3,13 +3,14 @@ import SwiftUI
 struct GameCenterAccountSection: View {
     @ObservedObject var gameCenter: GameCenterAccess
     let openOnline: (GameCenterAccess.Destination) -> Void
+    @State private var showProgress = false
 
     private var status: String {
         switch gameCenter.syncState {
         case .signedOut: return commerceText("尚未登入", "Not signed in")
         case .idle: return commerceText("等待讀取", "Waiting to refresh")
-        case .loading: return commerceText("正在同步 Apple 紀錄…", "Refreshing Apple records…")
-        case .complete: return commerceText("Apple 紀錄已更新", "Apple records refreshed")
+        case .loading: return commerceText("同步中…", "Refreshing…")
+        case .complete: return commerceText("已同步線上紀錄", "Online records refreshed")
         case .partial: return commerceText("部分 Apple 紀錄尚未取得", "Some Apple records unavailable")
         case .unavailable: return commerceText("暫時無法讀取 Apple 紀錄", "Apple records unavailable")
         }
@@ -36,6 +37,7 @@ struct GameCenterAccountSection: View {
                             .font(.caption).frame(minHeight: 44)
                     }
                 }
+                DisclosureGroup(commerceText("線上紀錄", "Online records"), isExpanded: $showProgress) {
                 let progress = gameCenter.remoteProgress
                 NothingRow {
                     Text(commerceText("線上成就", "Online achievements"))
@@ -57,7 +59,8 @@ struct GameCenterAccountSection: View {
                     Spacer()
                     Text(progress.scoreText(GameCenterRemoteProgress.pointsID)).monospacedDigit()
                 }
-                NothingLabel(commerceText("已讀取的 Apple 紀錄與本機進度分開顯示。正式戰績上傳尚未開放。", "Apple records are displayed separately from local progress. Competitive uploads are not yet enabled."))
+                NothingLabel(commerceText("戰績上傳尚未開放。", "Score uploads not enabled."))
+                }.font(.subheadline).foregroundStyle(.secondary)
             }
         }
         .onAppear { gameCenter.refreshAuthentication() }
