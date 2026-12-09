@@ -9,6 +9,7 @@ import {exactCBOR} from '../src/bounded-cbor.mjs';
 import {appleAttestAnchors} from '../src/apple-attest-anchors.mjs';
 import {inspectCertificate,certificateIssuedBy,verifyCertificateSignature} from '../src/certificate-webcrypto.mjs';
 import {extractAttestationNonce} from '../src/apple-trust.mjs';
+import {privateReviewPins,loadPrivateReceiptRoot} from '../src/private-reviewed-trust.mjs';
 import {normalizeCMSReceipt} from '../src/cms-ber-envelope.mjs';
 import {makePinnedCMSVerifier} from '../src/cms-receipt-verifier.mjs';
 import {checkTrustedReceiptPayload} from '../src/app-attest-receipt.mjs';
@@ -54,6 +55,12 @@ try {
  const signers=readFileSync(p('signer.pem'),'utf8').match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)||[];
  if(signers.length!==1)throw Error('Sample signer count');
  const signer=new X509Certificate(signers[0]);
+ // The owner-only policy must match this independently verified public fixture.
+ // Never derive or replace configured pins from a live incoming receipt.
+ if(!privateReviewPins.receiptSigner.includes(pin(signer.raw))||
+    !certs.some(c=>c.ca&&privateReviewPins.receiptIntermediate.includes(pin(c.raw))))throw Error('Reviewed private pins differ from official fixture');
+ const reviewedRoot=await loadPrivateReceiptRoot(async()=>new Response(root));
+ if(!Buffer.from(reviewedRoot).equals(root))throw Error('Reviewed root mismatch');
  const payload=readFileSync(p('payload.der'));
  const cmsPrint=ssl('cms','-cmsout','-print','-inform','DER','-in',p('receipt.der')).toString();
  // Public documentation fixture only. Print structural algorithm and tag details,
@@ -78,9 +85,8 @@ try {
   console.log(JSON.stringify({field:type,version:field[1]?.value.toString('hex'),tag:field[2]?.tag,bytes:field[2]?.value.length,...([2,6,12].includes(type)?{text:field[2]?.value.toString('utf8')}: {})}));
  }
  console.log(JSON.stringify({historicalCMSChain:true,signerFingerprint:pin(signer.raw),payloadBytes:payload.length,fixtureTime:new Date(stamp).toISOString()}));
- // Fixture pins derive from the independently OpenSSL-verified *public sample*
- // only. They must never be copied automatically to production.
- const verify=makePinnedCMSVerifier({rootDER:root,rootPin:pin(root),signerPins:[pin(signer.raw)],intermediatePins:certs.filter(c=>c.ca&&pin(c.raw)!==pin(root)).map(c=>pin(c.raw))});
+ // Check reviewed owner-only pins, not dynamically derived runtime trust.
+ const verify=makePinnedCMSVerifier({rootDER:root,rootPin:pin(root),signerPins:privateReviewPins.receiptSigner,intermediatePins:privateReviewPins.receiptIntermediate});
  // Public fixture only: independently inspect every CMS stage without changing
  // the verifier's fail-closed behavior or printing signature bytes.
  const normalized=normalizeCMSReceipt(receipt);
