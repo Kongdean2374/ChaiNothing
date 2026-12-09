@@ -5,6 +5,7 @@ import {makeGameCenterResolver,makeAppAttestChainVerifier} from '../src/apple-tr
 import {makePinnedCMSVerifier} from '../src/cms-receipt-verifier.mjs';
 import {makeReceiptVerifier} from '../src/app-attest-receipt.mjs';
 import worker from '../src/worker.mjs';
+import {makeOwnerAcceptanceWorker} from '../src/private-owner-worker.mjs';
 import fixture from './generated-fixture.mjs';
 import {exerciseCompetition} from './competition-e2e.mjs';
 
@@ -36,6 +37,16 @@ export default {async fetch(req,env){
   const res=await worker.fetch(new Request('https://localhost/v1/enroll',{method:'POST'}));
   ensure(res.status===503,'production enrollment disabled');
   const competition=await exerciseCompetition(env.DB);
-  return Response.json({ok:true,competition});
+  const token='a'.repeat(64),stamp=Date.now();
+  let initialized=0;
+  const owner=makeOwnerAcceptanceWorker({now:()=>stamp,factory:async()=>{initialized++;return async()=>Response.json({ok:true});}});
+  const ownerEnv={DB:env.DB,PRIVATE_ACCEPTANCE:'enabled',OWNER_TEST_TOKEN:token,OWNER_TEST_UNTIL_MS:String(stamp+60000),OWNER_TEST_CATEGORY:'1',OWNER_TEST_VERSION:'1011.1'};
+  const ownerRequest=t=>new Request('https://owner.invalid/v1/status',{method:'POST',headers:t?{Authorization:'Bearer '+t}:{}});
+  ensure((await owner.fetch(ownerRequest(null),ownerEnv)).status===404,'owner missing token');
+  ensure((await owner.fetch(ownerRequest('b'.repeat(64)),ownerEnv)).status===404,'owner wrong token');
+  ensure((await owner.fetch(ownerRequest(token),{...ownerEnv,PRIVATE_ACCEPTANCE:'disabled'})).status===404,'owner disabled');
+  ensure(initialized===0,'owner denied before trust initialization');
+  ensure((await owner.fetch(ownerRequest(token),ownerEnv)).status===200&&initialized===1,'owner authorized in workerd');
+  return Response.json({ok:true,competition,ownerGate:true});
  }catch(e){return Response.json({ok:false,stage:String(e.message).slice(0,200)},{status:500});}
 }};
