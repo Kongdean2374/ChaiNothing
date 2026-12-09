@@ -50,6 +50,7 @@ struct NothingSettings: View {
                     if model.ledger.missingAmount(production: true) { Text(commerceText("部分交易金額未知", "Some transaction amounts unknown")) }
                 }.font(.footnote).foregroundStyle(.orange)
             }
+            if AttestDeviceDiagnostic.visible { AttestDeviceDiagnosticView() }
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(NothingLegalDocument.allCases) { item in
                     Button { document = item } label: {

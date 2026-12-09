@@ -45,3 +45,12 @@ test('private HTTP wiring verifies synthetic identity before querying exact play
  const wrong=await handler(request('/v1/status',{keyId:Buffer.alloc(32,2).toString('base64'),proof}));
  assert.equal(wrong.status,403);assert.equal(reads,2);
 });
+
+test('legacy extension compatibility is explicitly private and cannot be implicitly enabled',async()=>{
+ const options={enabled:true,db:{prepare(){}},appId,environment:'production',
+  policy:{...policy,requireExtensions:false},resolveTrustedAppleKey:async()=>null,verifyChainAndReceipt:async()=>null};
+ assert.throws(()=>makePrivateCompetitionHandler(options));
+ const handler=makePrivateCompetitionHandler({...options,allowLegacyExtensions:true});
+ assert.equal((await handler(request('/v1/status',{}))).status,400);
+ assert.equal((await worker.fetch(request('/v1/status',{}),{COMPETITION_ENABLED:'true',ALLOW_LEGACY_EXTENSIONS:'true'})).status,503);
+});
