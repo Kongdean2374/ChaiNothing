@@ -1,0 +1,20 @@
+name: Website CI
+on:
+  push:
+    branches: [main]
+    paths: ['website/**', 'Scripts/test-website.py', '.github/workflows/website-ci.yml']
+  pull_request:
+    paths: ['website/**', 'Scripts/test-website.py', '.github/workflows/website-ci.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify static bilingual site
+        run: python3 Scripts/test-website.py
