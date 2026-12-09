@@ -23,5 +23,5 @@ export async function makeTrustedPrivateCompetition(options={}){
   verifyReceipt:makeReceiptVerifier({verifyCMS}),now});
  const resolveTrustedAppleKey=makeGameCenterResolver({leafPins:gameCenterLeafPins,now,send});
  return makePrivateCompetitionHandler({enabled:true,db,appId,environment,policy,
-  resolveTrustedAppleKey,verifyChainAndReceipt,now});
+  resolveTrustedAppleKey,verifyChainAndReceipt,now,allowLegacyExtensions:options.allowLegacyExtensions===true});
 }
