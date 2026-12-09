@@ -109,7 +109,7 @@ struct ContentView: View {
     @AppStorage("nothingPlusFont") private var selectedFont = "mono"
     @State private var showStore = false
     @State private var showAchievements = false
-    @State private var requestedOnline = false
+    @State private var requestedOnline: GameCenterAccess.Destination?
     @State private var settings = false
     @State private var pulse: Int64 = 0
     @State private var pulseCount = 0
@@ -223,12 +223,12 @@ struct ContentView: View {
         }
         .fullScreenCover(isPresented: $showStore) { CommerceView(model: commerce) }
         .fullScreenCover(isPresented: $showAchievements, onDismiss: {
-            guard requestedOnline else { return }
-            requestedOnline = false
-            gameCenter.open()
+            guard let destination = requestedOnline else { return }
+            requestedOnline = nil
+            gameCenter.open(destination)
         }) {
-            LocalAchievementsView(model: model) {
-                requestedOnline = true
+            LocalAchievementsView(model: model, displayName: gameCenter.displayName) { destination in
+                requestedOnline = destination
                 showAchievements = false
             }
         }
