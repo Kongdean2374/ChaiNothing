@@ -54,6 +54,7 @@ struct LocalAchievementsView: View {
     @ObservedObject var model: PlayModel
     @ObservedObject var gameCenter: GameCenterAccess
     let openOnline: (GameCenterAccess.Destination) -> Void
+    @State private var metric: LocalAchievement.Metric = .seconds
 
     var body: some View {
         NothingPage(title: commerceText("成就", "Achievements")) {
@@ -62,11 +63,10 @@ struct LocalAchievementsView: View {
                     .font(.title.monospacedDigit())
                     .accessibilityLabel(commerceText("本機成就點數", "Local achievement points"))
                 Spacer()
-                Button { openOnline(.overview) } label: {
-                    Image(systemName: "globe").font(.title3).frame(width: 44, height: 44)
-                }.accessibilityLabel(commerceText("開啟 Game Center（選用）", "Open Game Center (optional)"))
+                Text("\(LocalAchievementCatalog.all.filter { $0.earned(in: model.state) }.count) / 20")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            NothingLabel(commerceText("本機成就 · 全球戰績同步尚未開放", "Local achievements · Global score sync not available"))
+            NothingLabel(commerceText("本機成就", "Local achievements"))
             VStack(alignment: .leading, spacing: 4) {
                 GameCenterAccountSection(gameCenter: gameCenter, openOnline: openOnline)
                 Button { openOnline(.achievements) } label: {
@@ -83,11 +83,13 @@ struct LocalAchievementsView: View {
                         Image(systemName: "chevron.right").font(.caption)
                     }
                 }
-                NothingLabel(commerceText("Apple 原生頁面與本機紀錄分開。", "Apple-native views are separate from local records."))
             }
-            ForEach([LocalAchievement.Metric.seconds, .taps], id: \.self) { metric in
-                VStack(alignment: .leading, spacing: 6) {
-                    NothingLabel(metric == .seconds ? commerceText("時間", "Time") : commerceText("戳戳", "Pokes"))
+            Picker(commerceText("成就類別", "Achievement category"), selection: $metric) {
+                Text(commerceText("時間", "Time")).tag(LocalAchievement.Metric.seconds)
+                Text(commerceText("戳戳", "Pokes")).tag(LocalAchievement.Metric.taps)
+            }.pickerStyle(.segmented)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(LocalAchievementCatalog.all.filter { $0.metric == metric }) { achievement in
                         let earned = achievement.earned(in: model.state)
                         HStack {
