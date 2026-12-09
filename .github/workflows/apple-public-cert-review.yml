@@ -1,0 +1,29 @@
+name: Apple public certificate review
+on:
+  push:
+    branches: [integration/apple-public-cert-review]
+    paths: ['.github/workflows/apple-public-cert-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Independently download public Game Center signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          curl --proto '=https' --fail --silent --show-error --connect-timeout 10 --max-time 30 --max-filesize 8192 'https://static.gc.apple.com/public-key/gc-prod-12.cer' -o "$work/gc.der"
+          actual="$(sha256sum "$work/gc.der" | cut -d' ' -f1)"
+          echo "Independent SHA256: $actual"
+          echo "Certificate size: $(wc -c < "$work/gc.der")"
+          test "$actual" = aa1ba116e8e552e9085ec9df1c80eb02636a89cf7a4a1c3a4a528053b940b0b7
+          openssl x509 -inform DER -in "$work/gc.der" -noout -subject -issuer -dates -fingerprint -sha256
+          openssl x509 -inform DER -in "$work/gc.der" -noout -ext authorityInfoAccess,basicConstraints,keyUsage,extendedKeyUsage,authorityKeyIdentifier
+          openssl x509 -inform DER -in "$work/gc.der" -noout -checkend 0
+          echo 'Public certificate inspection only: no issuer chain, revocation, or production trust established.'
+          echo 'No automatic pin updates. Review the issuer and applicable signing policy independently.'
