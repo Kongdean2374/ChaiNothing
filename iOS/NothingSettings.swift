@@ -51,6 +51,7 @@ struct NothingSettings: View {
                     if model.ledger.missingAmount(production: true) { Text(commerceText("部分交易金額未知", "Some transaction amounts unknown")) }
                 }.font(.footnote).foregroundStyle(.orange)
             }
+            GameCenterAccountSection(gameCenter: gameCenter) { gameCenter.open($0) }
             if AttestDeviceDiagnostic.visible {
                 AttestDeviceDiagnosticView()
                 GameCenterProofDiagnosticView(gameCenter: gameCenter)
