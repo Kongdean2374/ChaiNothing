@@ -4,12 +4,22 @@ import UIKit
 
 @MainActor
 final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterControllerDelegate {
+    enum Destination {
+        case overview, achievements, leaderboards
+        var state: GKGameCenterViewControllerState {
+            switch self {
+            case .overview: return .default
+            case .achievements: return .achievements
+            case .leaderboards: return .leaderboards
+            }
+        }
+    }
     @Published private(set) var displayName: String?
     @Published private(set) var unavailable = false
     @Published private(set) var showError = false
     func dismissError() { showError = false }
     private var started = false
-    private var requested = false
+    private var requested: Destination?
     private var loginController: UIViewController?
 
     private func start() {
@@ -22,19 +32,19 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
                 self.loginController = controller
                 self.displayName = GKLocalPlayer.local.isAuthenticated ? GKLocalPlayer.local.displayName : nil
                 self.unavailable = error != nil && !GKLocalPlayer.local.isAuthenticated
-                if self.requested { self.presentRequested() }
+                if self.requested != nil { self.presentRequested() }
             }
         }
     }
 
-    func open() {
-        requested = true
+    func open(_ destination: Destination = .overview) {
+        requested = destination
         start()
         presentRequested()
     }
 
     private func presentRequested() {
-        guard requested else { return }
+        guard let destination = requested else { return }
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive }),
             let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
@@ -43,16 +53,16 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
         if let login = loginController {
             guard login.presentingViewController == nil else { return }
             loginController = nil
-            requested = false
+            requested = nil
             presenter.present(login, animated: true)
         } else if GKLocalPlayer.local.isAuthenticated {
-            requested = false
-            let controller = GKGameCenterViewController(state: .default)
+            requested = nil
+            let controller = GKGameCenterViewController(state: destination.state)
             controller.gameCenterDelegate = self
             presenter.present(controller, animated: true)
         } else if unavailable {
             showError = true
-            requested = false
+            requested = nil
         }
     }
 
