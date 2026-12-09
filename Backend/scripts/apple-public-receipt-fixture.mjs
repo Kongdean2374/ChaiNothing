@@ -1,0 +1,69 @@
+// Public historical Apple documentation fixture only. Never use these
+// certificates or timestamps as runtime trust configuration.
+import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {X509Certificate,createHash} from 'node:crypto';
+import {exactCBOR} from '../src/bounded-cbor.mjs';
+import {appleAttestAnchors} from '../src/apple-attest-anchors.mjs';
+import {inspectCertificate,certificateIssuedBy} from '../src/certificate-webcrypto.mjs';
+import {extractAttestationNonce} from '../src/apple-trust.mjs';
+import {makePinnedCMSVerifier} from '../src/cms-receipt-verifier.mjs';
+import {checkTrustedReceiptPayload} from '../src/app-attest-receipt.mjs';
+
+const [guideFile,rootFile]=process.argv.slice(2);
+if(!guideFile||!rootFile)throw Error('Public guide and Apple root files required');
+const text=readFileSync(guideFile,'utf8');
+if(text.length>1_000_000)throw Error('Guide bounds');
+const marker='following \`attestationObject\`';
+const index=text.indexOf(marker.replaceAll('\\',''));
+if(index<0)throw Error('Apple guide sample marker changed');
+const match=text.slice(index).match(/^[\s\S]*?^ *\x60{3}[^\n]*\n\s*"?([A-Za-z0-9+/=\r\n]+)"?\s*\n *\x60{3}/m);
+if(!match)throw Error('Apple guide example encoding changed');
+const raw=Buffer.from(match[1].replace(/\s/g,''),'base64');
+const object=exactCBOR(raw);
+if(!(object instanceof Map)||object.get('fmt')!=='apple-appattest')throw Error('Unexpected sample');
+const statement=object.get('attStmt'),chain=statement.get('x5c'),receipt=statement.get('receipt');
+if(!Array.isArray(chain)||chain.length!==2||!(receipt instanceof Uint8Array)||!receipt.length||receipt.length>32768)throw Error('Missing public sample receipt');
+const pin=b=>createHash('sha256').update(b).digest('hex');
+const root=readFileSync(rootFile);
+if(pin(root)!=='63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179')throw Error('Apple Root G3 fingerprint mismatch');
+const anchors=await appleAttestAnchors();
+const leaf=inspectCertificate(chain[0]),issuer=inspectCertificate(chain[1]),attestRoot=inspectCertificate(anchors.rootDER);
+if(!anchors.intermediatePins.includes(pin(chain[1]))||!await certificateIssuedBy(leaf,issuer)||!await certificateIssuedBy(issuer,attestRoot))throw Error('Public sample App Attest chain failed');
+console.log(JSON.stringify({sampleBytes:raw.length,receiptBytes:receipt.length,attestChainSignature:true,nonceLength:extractAttestationNonce(leaf.raw).length}));
+const dir=mkdtempSync(join(tmpdir(),'public-apple-fixture-'));
+try {
+ const p=n=>join(dir,n);
+ writeFileSync(p('root.der'),root);
+ writeFileSync(p('receipt.der'),receipt);
+ const ssl=(...args)=>execFileSync('openssl',args,{maxBuffer:131072,stdio:['ignore','pipe','pipe']});
+ writeFileSync(p('root.pem'),ssl('x509','-inform','DER','-in',p('root.der')));
+ const pem=ssl('pkcs7','-inform','DER','-in',p('receipt.der'),'-print_certs').toString();
+ const blocks=pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)||[];
+ if(!blocks.length||blocks.length>4)throw Error('Sample certificate count');
+ const certs=blocks.map(x=>new X509Certificate(x));
+ // Historical sample only: intersect validity windows, using the attestation
+ // leaf issuance time + 60 seconds. Do not disable expiry in the live verifier.
+ const stamp=Date.parse(leaf.validFrom)+60000;
+ if(!Number.isSafeInteger(stamp)||certs.some(c=>stamp<Date.parse(c.validFrom)||stamp>=Date.parse(c.validTo)))throw Error('Historical sample certificate validity mismatch');
+ for(const c of certs)console.log(JSON.stringify({publicCertificate:true,subject:c.subject,issuer:c.issuer,sha256:pin(c.raw),ca:c.ca,validFrom:c.validFrom,validTo:c.validTo}));
+ ssl('cms','-verify','-inform','DER','-in',p('receipt.der'),'-CAfile',p('root.pem'),'-no-CApath','-no-CAstore','-attime',String(Math.floor(stamp/1000)),'-purpose','any','-signer',p('signer.pem'),'-out',p('payload.der'));
+ const signers=readFileSync(p('signer.pem'),'utf8').match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)||[];
+ if(signers.length!==1)throw Error('Sample signer count');
+ const signer=new X509Certificate(signers[0]);
+ const payload=readFileSync(p('payload.der'));
+ console.log(JSON.stringify({historicalCMSChain:true,signerFingerprint:pin(signer.raw),payloadBytes:payload.length,fixtureTime:new Date(stamp).toISOString()}));
+ // Fixture pins derive from the independently OpenSSL-verified *public sample*
+ // only. They must never be copied automatically to production.
+ const verify=makePinnedCMSVerifier({rootDER:root,rootPin:pin(root),signerPins:[pin(signer.raw)],intermediatePins:certs.filter(c=>c.ca&&pin(c.raw)!==pin(root)).map(c=>pin(c.raw))});
+ const actual=await verify(receipt,{now:stamp});
+ const cmsMatches=actual!==null&&Buffer.from(actual).equals(payload);
+ const receiptBinding=checkTrustedReceiptPayload(payload,{appId:'1234567890.com.example.myapp',publicPoint:leaf.point,now:stamp});
+ console.log(JSON.stringify({historicalCMSChain:true,workerCMSMatchesOpenSSL:cmsMatches,receiptBindingAtFixtureTime:receiptBinding,productionTrust:false}));
+ if(!cmsMatches||!receiptBinding)throw Error('Public fixture differs from current strict receipt verifier; inspect before changing runtime policy');
+ const damaged=Buffer.from(receipt);damaged[damaged.length-1]^=1;
+ if(await verify(damaged,{now:stamp})!==null)throw Error('Tampered public fixture accepted');
+ console.log('Public Apple historical receipt regression passed; no production pins updated.');
+}finally{rmSync(dir,{recursive:true,force:true});}
