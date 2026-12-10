@@ -1,0 +1,40 @@
+name: Owner Live Readonly Diagnostic
+on:
+  push:
+    branches: [integration/owner-live-diagnostic]
+    paths: ['.github/workflows/owner-live-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CF_TOKEN: ${{ secrets.CF_NOTHING_API_TOKEN }}
+      CF_ACCOUNT: ${{ secrets.CF_NOTHING_ACCOUNT_ID }}
+      CF_D1: ${{ secrets.CF_NOTHING_D1_ID }}
+    steps:
+      - name: Inspect binding names and types without logging values
+        run: |
+          node --input-type=module <<'JS'
+          const {CF_TOKEN,CF_ACCOUNT,CF_D1}=process.env;
+          if(!CF_TOKEN||!CF_ACCOUNT||!CF_D1)throw Error('Missing existing Cloudflare credentials');
+          const base='https://api.cloudflare.com/client/v4/accounts/'+CF_ACCOUNT;
+          async function get(path){
+            const r=await fetch(base+path,{headers:{Authorization:'Bearer '+CF_TOKEN},redirect:'error',signal:AbortSignal.timeout(15000)});
+            const j=await r.json();if(!r.ok||!j.success)throw Error('Cloudflare HTTP '+r.status);
+            return j.result;
+          }
+          const s=await get('/workers/scripts/chai-nothing/settings');
+          const b=s.bindings||[];
+          const lookup=n=>b.find(x=>x.name===n);
+          const policy=(name,re)=>{const x=lookup(name);return {present:!!x,type:x?.type??null,valid:x?.type==='plain_text'&&typeof x.text==='string'&&re.test(x.text)}};
+          const expiry=lookup('OWNER_TEST_UNTIL_MS');
+          const n=Number(expiry?.text);
+          const d=lookup('DB');
+          console.log(JSON.stringify({dbCorrect:d?.type==='d1'&&(d.id??d.database_id)===CF_D1,tokenSecret:lookup('OWNER_TEST_TOKEN')?.type==='secret_text',enabled:policy('PRIVATE_ACCEPTANCE',/^enabled$/),category:policy('OWNER_TEST_CATEGORY',/^2$/),version:policy('OWNER_TEST_VERSION',/^1012\.1$/),expiry:{present:!!expiry,type:expiry?.type??null,valid:Number.isSafeInteger(n)&&n>Date.now()&&n-Date.now()<=86400000},nodeCompat:s.compatibility_flags?.includes('nodejs_compat')??null}));
+          const {createHash}=await import('node:crypto');
+          const r=await fetch('https://www.apple.com/certificateauthority/AppleRootCA-G3.cer',{redirect:'error',signal:AbortSignal.timeout(10000)});
+          const a=Buffer.from(await r.arrayBuffer());
+          console.log(JSON.stringify({appleRootHTTP:r.status,appleRootPinMatches:createHash('sha256').update(a).digest('hex')==='63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179'}));
+          JS
