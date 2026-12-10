@@ -1,0 +1,37 @@
+name: Cloudflare Owner Code Update
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: chainothing-cloudflare-foundation
+  cancel-in-progress: false
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: Backend
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify candidate and install pinned Wrangler
+        run: |
+          npm test
+          for f in test/*_sql.py; do python3 "$f"; done
+          npm install --no-save --package-lock=false wrangler@4.34.0
+      - name: Guard and upload code-only version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_NOTHING_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_NOTHING_ACCOUNT_ID }}
+          CHAINOTHING_D1_ID: ${{ secrets.CF_NOTHING_D1_ID }}
+        run: node scripts/owner-code-update.mjs
+      - name: Remove temporary configuration
+        if: always()
+        run: rm -f wrangler.owner-update.json
