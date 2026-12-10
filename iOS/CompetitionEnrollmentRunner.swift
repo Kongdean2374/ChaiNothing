@@ -13,7 +13,10 @@ struct CompetitionEnrollmentJournal: Codable, Equatable {
 }
 
 struct CompetitionEnrollmentJournalStore {
-    private let store = LocalStore(account: "competition-enrollment-v1")
+    private let store: LocalStore
+    init(ownerMode: Bool = false) {
+        store = LocalStore(account: ownerMode ? "competition-owner-enrollment-v1" : "competition-enrollment-v1")
+    }
     func load() throws -> CompetitionEnrollmentJournal? {
         let journal = try store.loadValue(Optional<CompetitionEnrollmentJournal>.self, defaultValue: nil)
         guard journal?.valid != false else { throw CompetitionCheckpoint.Failure.invalid }
@@ -47,8 +50,8 @@ final class CompetitionEnrollmentRunner {
     private var busy = false
     init(dependencies: Dependencies) { deps = dependencies }
     convenience init(api: CompetitionAPI, snapshot: @escaping () throws -> PlayState) {
-        let journal = CompetitionEnrollmentJournalStore()
-        let checkpoint = CompetitionCheckpointStore()
+        let journal = CompetitionEnrollmentJournalStore(ownerMode: api.ownerMode)
+        let checkpoint = CompetitionCheckpointStore(ownerMode: api.ownerMode)
         self.init(dependencies: .init(loadJournal: { try journal.load() },
             saveJournal: { try journal.save($0) }, loadCheckpoint: { try checkpoint.load() },
             saveCheckpoint: { try checkpoint.save($0) }, snapshot: snapshot,

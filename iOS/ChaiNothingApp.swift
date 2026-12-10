@@ -158,7 +158,7 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 toolbarButton("trophy", label: commerceText("成就", "Achievements")) { showAchievements = true }
                 Spacer()
-                if model.storageIssue || commerce.ledgerIssue || commerce.ledger.missingAmount(production: true) {
+                if model.storageIssue || commerce.ledgerIssue || commerce.ledger.missingAmount(production: commerce.displayProduction) {
                     Button { settings = true } label: {
                         Image(systemName: "exclamationmark.circle").frame(width: 44, height: 44)
                     }.accessibilityLabel(commerceText("紀錄需要確認", "Records need attention"))
@@ -240,7 +240,7 @@ struct ContentView: View {
             Text(commerceText("請確認網路連線與 Game Center 登入。", "Check your connection and Game Center sign-in."))
         }
         .fullScreenCover(isPresented: $settings) {
-            NothingSettings(model: commerce, storageIssue: model.storageIssue, gameCenter: gameCenter)
+            NothingSettings(model: commerce, storageIssue: model.storageIssue, competitionSnapshot: { try model.persistedCompetitionSnapshot() }, gameCenter: gameCenter)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             model.setActive(phase == .active)
