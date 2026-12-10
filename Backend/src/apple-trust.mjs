@@ -15,7 +15,7 @@ export function makeGameCenterResolver({leafPins,send=fetch,now=Date.now}){
    const stamp=now(),id=url.href,hit=cache.get(id);
    if(hit&&stamp<hit.until&&stamp>=hit.created)return hit.key;
    cache.delete(id);
-   const response=await send(id,{redirect:'error',signal:AbortSignal.timeout(5000)});
+   const response=await send(id,{redirect:'manual',signal:AbortSignal.timeout(5000)});
    if(!response.ok||!response.body)return null;
    const reader=response.body.getReader();let size=0;const chunks=[];
    try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>8192)return null;chunks.push(value);}}
