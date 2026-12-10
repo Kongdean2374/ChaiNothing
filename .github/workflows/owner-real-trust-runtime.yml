@@ -1,0 +1,60 @@
+name: Owner Real Trust Runtime
+on:
+  push:
+    branches: [integration/owner-live-diagnostic]
+    paths: ['.github/workflows/owner-real-trust-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reproduce real Apple trust initialization in local Workers runtime
+        working-directory: Backend
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false wrangler@4.34.0
+          cat > runtime-smoke/real-trust-probe.mjs <<'JS'
+          import {loadPrivateReceiptRoot,makeReviewedPrivateHandler} from '../src/private-reviewed-trust.mjs';
+          import {appleAttestAnchors} from '../src/apple-attest-anchors.mjs';
+          import {ownerDatabase} from '../src/owner-database.mjs';
+          import worker from '../src/worker.mjs';
+          export default {async fetch(req,env){
+            let stage='root-fetch';
+            try{
+              await loadPrivateReceiptRoot();
+              stage='attest-anchors';
+              await appleAttestAnchors();
+              stage='real-factory';
+              await makeReviewedPrivateHandler({db:ownerDatabase(env.DB),policy:{requireExtensions:false,categories:[2],versions:['1012.1']}});
+              stage='owner-http';
+              const token=crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','');
+              const response=await worker.fetch(new Request('https://localhost/owner-test/v1/enrollment/challenge',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'}),{...env,PRIVATE_ACCEPTANCE:'enabled',OWNER_TEST_TOKEN:token,OWNER_TEST_UNTIL_MS:String(Date.now()+60000),OWNER_TEST_CATEGORY:'2',OWNER_TEST_VERSION:'1012.1'});
+              const j=await response.json();
+              return Response.json({ok:response.status===400&&j.code==='invalid_request',stage,http:response.status,code:j.code});
+            }catch(e){return Response.json({ok:false,stage,error:String(e?.name),detail:String(e?.message).slice(0,160)});}
+          }};
+          JS
+          sed -e 's@runtime-smoke/worker.mjs@runtime-smoke/real-trust-probe.mjs@' -e 's/2025-09-01/2026-12-07/' wrangler.runtime-smoke.toml > wrangler.real-trust-probe.toml
+          ./node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 8789 --config wrangler.real-trust-probe.toml >/tmp/owner-real-trust.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/owner-real-trust.log' EXIT
+          for attempt in $(seq 1 45); do
+            if curl -sf --max-time 25 http://127.0.0.1:8789/smoke -o /tmp/owner-real-trust.json; then
+              cat /tmp/owner-real-trust.json
+              node -e 'if(JSON.parse(require("node:fs").readFileSync("/tmp/owner-real-trust.json","utf8")).ok!==true)process.exit(1)'
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
