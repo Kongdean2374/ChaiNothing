@@ -30,7 +30,7 @@ test('root fetch is exact pinned HTTPS, bounded and does not accept substitute c
  let calls=0;
  await assert.rejects(loadPrivateReceiptRoot(async(url,options)=>{
   calls++;assert.equal(url,'https://www.apple.com/certificateauthority/AppleRootCA-G3.cer');
-  assert.equal(options.redirect,'error');return new Response(Uint8Array.of(1,2,3));
+  assert.equal(options.redirect,'manual');return new Response(Uint8Array.of(1,2,3));
  }),/pin mismatch/);
  assert.equal(calls,1);
  await assert.rejects(loadPrivateReceiptRoot(async()=>new Response(new Uint8Array(8193))),/size/);
