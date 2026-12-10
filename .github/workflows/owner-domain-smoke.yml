@@ -1,0 +1,34 @@
+name: Owner Domain Smoke
+on:
+  push:
+    branches: [integration/owner-domain-check]
+    paths: ['.github/workflows/owner-domain-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify exact HTTPS origin and closed endpoints without credentials
+        run: |
+          node --input-type=module <<'JS'
+          const origin='https://api.nothing.chaihome.cc';
+          async function request(path,method='GET'){
+            const r=await fetch(origin+path,{method,redirect:'error',signal:AbortSignal.timeout(15000)});
+            return r;
+          }
+          const health=await request('/health');
+          if(health.status!==200)throw Error('Health HTTP '+health.status);
+          const h=await health.json();
+          if(h.service!=='ChaiNothing'||h.competition!==false)throw Error('Unexpected health response');
+          for(const path of ['/v1/status','/v1/enroll','/v1/sync']){
+            const r=await request(path,'POST');
+            if(r.status!==503)throw Error('Unexpected public route status '+r.status);
+          }
+          for(const path of ['/owner-test/v1/status','/owner-test/v1/enroll','/owner-test/v1/sync']){
+            const r=await request(path,'POST');
+            if(r.status!==404)throw Error('Unexpected unauthenticated owner route status '+r.status);
+          }
+          console.log(JSON.stringify({https:true,health:true,publicClosed:true,ownerUnauthenticatedDenied:true}));
+          JS
