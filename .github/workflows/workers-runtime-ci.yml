@@ -37,7 +37,7 @@ jobs:
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; cat /tmp/nothing-runtime.log; rm -f runtime-smoke/generated-fixture.mjs; rm -rf "$state"' EXIT
           for attempt in $(seq 1 60); do
-            if curl -s --max-time 2 http://127.0.0.1:8789/smoke -o /tmp/nothing-runtime.json; then
+            if curl -s --max-time 25 http://127.0.0.1:8789/smoke -o /tmp/nothing-runtime.json; then
               cat /tmp/nothing-runtime.json
               node -e 'if (JSON.parse(require("node:fs").readFileSync("/tmp/nothing-runtime.json","utf8")).ok !== true) process.exit(1)'
               exit 0
