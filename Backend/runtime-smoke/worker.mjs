@@ -5,6 +5,7 @@ import {makeGameCenterResolver,makeAppAttestChainVerifier} from '../src/apple-tr
 import {makePinnedCMSVerifier} from '../src/cms-receipt-verifier.mjs';
 import {makeReceiptVerifier} from '../src/app-attest-receipt.mjs';
 import worker from '../src/worker.mjs';
+import {makeReviewedPrivateHandler,loadPrivateReceiptRoot} from '../src/private-reviewed-trust.mjs';
 import {ownerDatabase} from '../src/owner-database.mjs';
 import fixture from './generated-fixture.mjs';
 import {exerciseCompetition} from './competition-e2e.mjs';
@@ -16,6 +17,12 @@ const pin=b=>createHash('sha256').update(b).digest('hex');
 export default {async fetch(req,env){
  if(new URL(req.url).pathname!=='/smoke')return new Response(null,{status:404});
  try{
+  const actualRoot=await loadPrivateReceiptRoot();
+  ensure(actualRoot.length>0,'real Apple receipt root');
+  await makeReviewedPrivateHandler({db:ownerDatabase(env.DB),policy:{requireExtensions:false,categories:[2],versions:['1012.1']}});
+  const token=crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','');
+  const ownerResponse=await worker.fetch(new Request('https://localhost/owner-test/v1/enrollment/challenge',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'}),{...env,PRIVATE_ACCEPTANCE:'enabled',OWNER_TEST_TOKEN:token,OWNER_TEST_UNTIL_MS:String(Date.now()+60000),OWNER_TEST_CATEGORY:'2',OWNER_TEST_VERSION:'1012.1'});
+  ensure(ownerResponse.status===400&&(await ownerResponse.json()).code==='invalid_request','real owner HTTP initialization');
   const root=await appleAttestAnchors();
   const rootCert=inspectCertificate(root.rootDER);
   ensure(await certificateIssuedBy(rootCert,rootCert),'official anchor');
@@ -45,6 +52,6 @@ export default {async fetch(req,env){
   ensure(await count('owner_players')===ownerBefore+1,'owner enrollment isolated');
   ensure((await worker.fetch(new Request('https://localhost/owner-test/v1/status',{method:'POST'}),env)).status===404,'owner closed by default');
   ensure((await worker.fetch(new Request('https://localhost/v1/status',{method:'POST'}),{...env,PRIVATE_ACCEPTANCE:'enabled'})).status===503,'public still closed');
-  return Response.json({ok:true,competition,ownerCompetition,ownerIsolation:true});
+  return Response.json({ok:true,competition,ownerCompetition,ownerIsolation:true,realAppleTrust:true});
  }catch(e){return Response.json({ok:false,stage:String(e.message).slice(0,200)},{status:500});}
 }};
