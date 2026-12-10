@@ -12,7 +12,7 @@ export const privateReviewPins=Object.freeze({
 });
 const rootURL='https://www.apple.com/certificateauthority/AppleRootCA-G3.cer';
 export async function loadPrivateReceiptRoot(send=fetch){
- const r=await send(rootURL,{redirect:'error',signal:AbortSignal.timeout(5000)});
+ const r=await send(rootURL,{redirect:'manual',signal:AbortSignal.timeout(5000)});
  if(!r.ok||!r.body)throw Error('Apple receipt root unavailable');
  const reader=r.body.getReader(),chunks=[];let bytes=0;
  try{
