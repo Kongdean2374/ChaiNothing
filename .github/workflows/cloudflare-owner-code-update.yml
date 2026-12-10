@@ -25,7 +25,8 @@ jobs:
         run: |
           npm test
           for f in test/*_sql.py; do python3 "$f"; done
-          npm install --no-save --package-lock=false wrangler@4.34.0
+          npm install --no-save --package-lock=false wrangler@4.92.0
+          ./node_modules/.bin/wrangler versions upload --help | grep -q -- '--keep-vars'
       - name: Guard and upload code-only version
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_NOTHING_API_TOKEN }}
