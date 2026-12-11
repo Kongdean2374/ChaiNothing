@@ -1,5 +1,5 @@
 import {verifyGameCenterProof} from './game-center-identity.mjs';
-import {decodeAssertion,checkAssertionExtensions,decodeKeyId} from './attestation-format.mjs';
+import {decodeAssertion,checkAssertionExtensions,decodeKeyId,readAssertionExtensions,ownerExtensionError} from './attestation-format.mjs';
 import {verifyAssertionCore} from './app-attest-assertion.mjs';
 import {issueSyncChallenge,syncRequestBytes} from './challenge.mjs';
 import {commitVerifiedBatch} from './persistence.mjs';
@@ -40,7 +40,12 @@ export function makeCompetitionService({db,appId,resolveTrustedAppleKey,policy,n
     stage='assertion_cbor';
     const decoded=decodeAssertion(assertion);
     stage='assertion_extensions';
-    checkAssertionExtensions(decoded.authenticatorData,policy);
+    let extensionError=null;
+    try{checkAssertionExtensions(decoded.authenticatorData,policy);}catch(e){
+     if(diagnosticErrors!==true)throw e;
+     extensionError=e;
+     if(!['category','version'].includes(e?.code))return {ok:false,code:ownerExtensionError(e)};
+    }
     stage='stored_key';
     const stored=row.public_key;
     const spki=stored instanceof ArrayBuffer?stored:Uint8Array.from(stored);
@@ -48,6 +53,7 @@ export function makeCompetitionService({db,appId,resolveTrustedAppleKey,policy,n
     stage='assertion_signature';
     const result=await verifyAssertionCore({...decoded,requestBytes},{appId,publicKey:key,lastCounter:row.assertion_counter,allowExtensions:true});
     if(!result)return {ok:false,code:'invalid_assertion'};
+    if(extensionError)return {ok:false,code:ownerExtensionError(extensionError,readAssertionExtensions(decoded.authenticatorData))};
     return commitVerifiedBatch(db,{playerId:row.player_id},{keyId,counter:result.counter},batch,now(),nonce);
    }catch{return {ok:false,code:diagnosticErrors===true?'verification_'+stage:'verification_failed'};}
   }
