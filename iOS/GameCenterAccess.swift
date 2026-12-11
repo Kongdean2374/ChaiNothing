@@ -41,8 +41,13 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
             syncState = next == nil ? .signedOut : .idle
             accountID = next
         }
-        authenticated = player.isAuthenticated
-        displayName = authenticated ? player.displayName : nil
+        if authenticated != player.isAuthenticated { authenticated = player.isAuthenticated }
+        let name = authenticated ? player.displayName : nil
+        if displayName != name { displayName = name }
+        if authenticated {
+            if authenticationPending { authenticationPending = false }
+            if unavailable { unavailable = false }
+        }
         if changed && authenticated { refreshProgress() }
     }
 
@@ -85,6 +90,10 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
     func activate() {
         refreshAuthentication()
         guard UIApplication.shared.applicationState == .active else { return }
+        if let login = presentedLogin, login.presentingViewController == nil,
+           !login.isBeingPresented, login.viewIfLoaded?.window == nil {
+            presentedLogin = nil
+        }
         let now = ProcessInfo.processInfo.systemUptime
         if authenticationPending && now - lastHandlerInstall >= 15 {
             authenticationPending = false
@@ -104,7 +113,7 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
         authenticationPending = !GKLocalPlayer.local.isAuthenticated
         started = true
         lastHandlerInstall = ProcessInfo.processInfo.systemUptime
-        GKLocalPlayer.local.authenticateHandler = { [weak self] controller, error in
+        GKLocalPlayer.local.authenticateHandler = { [weak self] controller, _ in
             Task { @MainActor in
                 guard let self else { return }
                 self.loginController = controller
