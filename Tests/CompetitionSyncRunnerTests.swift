@@ -97,4 +97,25 @@ final class CompetitionSyncRunnerTests: XCTestCase {
         XCTAssertNil(saved?.pending)
         XCTAssertEqual(saved?.sequence, 0)
     }
+
+    func testAccountChangeAfterChallengeDoesNotFreezeOrSubmit() async throws {
+        var saved: CompetitionCheckpoint? = try CompetitionCheckpoint(playerID: "T:fixture", keyID: key,
+                                                                       local: PlayState(), remote: remote())
+        let identity = try proof()
+        var current = true
+        let runner = CompetitionSyncRunner(dependencies: .init(load: { saved }, save: { saved = $0 },
+            snapshot: { PlayState(elapsedNanoseconds: 1_000_000_000, taps: 30) },
+            proof: { identity }, status: { _, _ in self.remote() },
+            challenge: { _, _ in
+                current = false
+                return CompetitionAPI.Challenge(ok: true, nonce: String(repeating: "a", count: 64), expiresMs: 900_000)
+            }, assertion: { _, _ in XCTFail(); return Data() },
+            submit: { _, _, _, _, _ in XCTFail() }, nowMs: { 400_000 },
+            identityStillCurrent: { _ in current }))
+        do { _ = try await runner.runExplicitSync(); XCTFail("Expected account change") }
+        catch CompetitionSyncRunner.Failure.wrongAccount {}
+        catch { XCTFail("Unexpected error: \(error)") }
+        XCTAssertNil(saved?.pending)
+        XCTAssertEqual(saved?.sequence, 0)
+    }
 }
