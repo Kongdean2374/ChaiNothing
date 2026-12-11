@@ -37,4 +37,20 @@ final class CompetitionCheckpointTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(CompetitionCheckpoint.self, from: JSONEncoder().encode(s)), s)
         XCTAssertThrowsError(try p.batch.signingBytes(nonce: "bad", playerID: s.playerID, keyID: key))
     }
+
+    func testLegacyCheckpointWithoutLastSyncDecodesAndKeepsPending() throws {
+        var state = try CompetitionCheckpoint(playerID: "T:fixture", keyID: key, local: play(1000, 5), remote: status())
+        let pending = try XCTUnwrap(state.prepare(local: play(5000, 35)))
+        let encoded = try JSONEncoder().encode(state)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        json.removeValue(forKey: "lastSyncMs")
+        let old = try JSONSerialization.data(withJSONObject: json)
+        var restored = try JSONDecoder().decode(CompetitionCheckpoint.self, from: old)
+        XCTAssertTrue(restored.valid)
+        XCTAssertNil(restored.lastSyncMs)
+        XCTAssertEqual(restored.pending, pending)
+        XCTAssertEqual(restored.reconcile(status()), .retryPending)
+        XCTAssertEqual(restored.lastSyncMs, 1)
+        XCTAssertEqual(try restored.prepare(local: play(6000, 45)), pending)
+    }
 }
