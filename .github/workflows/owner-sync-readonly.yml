@@ -1,0 +1,28 @@
+name: Owner Sync Readonly
+on:
+  push:
+    branches: [integration/owner-live-diagnostic]
+    paths: ['.github/workflows/owner-sync-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CF_TOKEN: ${{ secrets.CF_NOTHING_API_TOKEN }}
+      CF_ACCOUNT: ${{ secrets.CF_NOTHING_ACCOUNT_ID }}
+      CF_D1: ${{ secrets.CF_NOTHING_D1_ID }}
+    steps:
+      - name: Read aggregate owner sync state only
+        run: |
+          node --input-type=module <<'JS'
+          const {CF_TOKEN,CF_ACCOUNT,CF_D1}=process.env;
+          if(!CF_TOKEN||!CF_ACCOUNT||!CF_D1)throw Error('Missing existing credentials');
+          const stamp=Date.now();
+          const sql="SELECT (SELECT count(*) FROM owner_players) AS ownerPlayers,(SELECT count(*) FROM owner_devices) AS ownerDevices,(SELECT count(*) FROM owner_players WHERE status='active') AS activePlayers,(SELECT count(*) FROM owner_players WHERE status='active' AND ?-last_sync_ms>=300000) AS eligiblePlayers,(SELECT count(*) FROM owner_players WHERE sequence>0) AS synchronizedPlayers,(SELECT count(*) FROM owner_sync_challenges WHERE expires_ms>?) AS liveChallenges,(SELECT count(*) FROM players) AS productionPlayers,(SELECT count(*) FROM devices) AS productionDevices";
+          const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+CF_ACCOUNT+'/d1/database/'+CF_D1+'/query',{method:'POST',headers:{Authorization:'Bearer '+CF_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({sql,params:[stamp,stamp]}),redirect:'error',signal:AbortSignal.timeout(15000)});
+          const j=await r.json();
+          if(!r.ok||!j.success||!j.result?.[0]?.results?.[0])throw Error('D1 query failed HTTP '+r.status);
+          console.log(JSON.stringify(j.result[0].results[0]));
+          JS
