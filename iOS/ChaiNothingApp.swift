@@ -5,8 +5,10 @@ import Combine
 @main
 struct ChaiNothingApp: App {
     @StateObject private var model = PlayModel()
+    @StateObject private var gameCenter = GameCenterAccess()
+    @StateObject private var ownerSync = OwnerSyncSession()
     var body: some Scene {
-        WindowGroup { ContentView(model: model) }
+        WindowGroup { ContentView(model: model, gameCenter: gameCenter, ownerSync: ownerSync) }
     }
 }
 
@@ -18,6 +20,7 @@ final class PlayModel: ObservableObject {
     private let store = LocalStore()
     private let origin = ContinuousClock.now
     private var lastSave: Int64 = 0
+    private var nextSaveAttempt: Int64 = 0
     private var lastSavedTaps: Int64 = 0
     private var loaded = false
     private let feedback = UIImpactFeedbackGenerator(style: .light)
@@ -28,11 +31,16 @@ final class PlayModel: ObservableObject {
         return c.seconds * 1_000_000_000 + c.attoseconds / 1_000_000_000
     }
 
+    private var competitionPlayerID: String? {
+        guard engine.owner != nil, AttestDeviceDiagnostic.visible else { return nil }
+        return GameCenterIdentityProof.currentPlayerID
+    }
+
     func setActive(_ active: Bool) {
         if active {
             if !loaded {
                 do {
-                    engine = PlayEngine(state: try store.load())
+                    engine = PlayEngine(save: try store.load())
                     state = engine.state
                     lastSavedTaps = state.taps
                     loaded = true
@@ -44,14 +52,14 @@ final class PlayModel: ObservableObject {
             }
             guard !engine.active else { return }
             let now = tick()
-            engine.start(at: now, wall: Date())
+            engine.start(at: now, wall: Date(), playerID: competitionPlayerID)
             lastSave = now
             feedback.prepare()
         } else {
             guard engine.active else { return }
-            engine.stop(at: tick(), wall: Date())
+            engine.stop(at: tick(), wall: Date(), playerID: competitionPlayerID)
             state = engine.state
-            persist()
+            try? persist()
         }
     }
 
@@ -59,21 +67,26 @@ final class PlayModel: ObservableObject {
         guard engine.active else { return }
         let now = tick()
         let previousAnomalies = engine.state.clockAnomalies
-        engine.sample(at: now, wall: Date())
-        if state != engine.state { state = engine.state }
+        advance(to: now)
+        guard now >= nextSaveAttempt else { return }
         let interval: Int64 = state.taps == lastSavedTaps ? 5_000_000_000 : 1_000_000_000
-        if now - lastSave >= interval || state.clockAnomalies != previousAnomalies {
-            persist()
+        if storageIssue || now - lastSave >= interval || state.clockAnomalies != previousAnomalies {
+            try? persist()
         }
+    }
+
+    private func advance(to now: Int64) {
+        engine.sample(at: now, wall: Date(), playerID: competitionPlayerID)
+        if state != engine.state { state = engine.state }
     }
 
     func poke(_ count: Int, haptics: Bool) {
         guard engine.active, count > 0 else { return }
-        engine.poke(count: Int64(count))
+        engine.poke(count: Int64(count), playerID: competitionPlayerID)
         state = engine.state
         let now = tick()
         // Coalesce rapid taps, but persist dirty tap counts at least once per second.
-        if now - lastSave >= 1_000_000_000 { sample() }
+        if now >= nextSaveAttempt && now - lastSave >= 1_000_000_000 { sample() }
         if haptics && now - lastHaptic >= 50_000_000 {
             feedback.impactOccurred()
             feedback.prepare()
@@ -81,26 +94,45 @@ final class PlayModel: ObservableObject {
         }
     }
 
-    private func persist() {
-        guard loaded else { return }
+    private func persist() throws {
+        guard loaded else { throw LocalStore.StoreError.invalidData }
         do {
-            try store.save(engine.state)
+            try store.save(engine.save)
             lastSave = tick()
+            nextSaveAttempt = 0
             lastSavedTaps = engine.state.taps
             storageIssue = false
+        } catch {
+            nextSaveAttempt = tick() + 1_000_000_000
+            storageIssue = true
+            throw error
         }
-        catch { storageIssue = true }
     }
 
-    // Internal competitive sync snapshot; never invoked for guest play.
-    func persistedCompetitionSnapshot() throws -> PlayState {
-        guard loaded else { throw LocalStore.StoreError.invalidData }
-        sample()
-        try store.save(engine.state)
-        lastSave = tick()
-        lastSavedTaps = engine.state.taps
-        storageIssue = false
-        return engine.state
+    func prepareCompetition(_ checkpoint: CompetitionCheckpoint) {
+        guard loaded, engine.owner == nil,
+              GameCenterIdentityProof.isCurrentPlayer(checkpoint.playerID) else { return }
+        advance(to: tick())
+        engine.restoreOwner(from: checkpoint)
+    }
+
+    func competitionState(for playerID: String) -> PlayState? {
+        guard engine.owner?.playerID == playerID else { return nil }
+        return engine.owner?.state
+    }
+
+    func invalidateCompetitionInterval() {
+        engine.invalidateOwnerInterval()
+    }
+
+    func persistedCompetitionSnapshot(playerID: String, enrolling: Bool) throws -> PlayState {
+        guard loaded, engine.active else { throw LocalStore.StoreError.invalidData }
+        guard GameCenterIdentityProof.isCurrentPlayer(playerID) else { throw CompetitionSyncRunner.Failure.wrongAccount }
+        advance(to: tick())
+        if enrolling { engine.bindOwner(playerID, initial: state) }
+        guard let snapshot = competitionState(for: playerID) else { throw CompetitionCheckpoint.Failure.localRollback }
+        try persist()
+        return snapshot
     }
 
     var displayTime: String {
@@ -111,11 +143,11 @@ final class PlayModel: ObservableObject {
 
 struct ContentView: View {
     @ObservedObject var model: PlayModel
+    @ObservedObject var gameCenter: GameCenterAccess
+    @ObservedObject var ownerSync: OwnerSyncSession
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("haptics") private var haptics = true
     @AppStorage("keepAwake") private var keepAwake = false
-    @StateObject private var gameCenter = GameCenterAccess()
-    @StateObject private var ownerSync = OwnerSyncSession()
     @StateObject private var commerce = CommerceModel()
     @AppStorage("nothingPlusColor") private var selectedColor = "white"
     @AppStorage("nothingPlusFont") private var selectedFont = "mono"
@@ -258,7 +290,7 @@ struct ContentView: View {
             model.setActive(phase == .active)
             if phase == .active {
                 gameCenter.activate()
-                ownerSync.activate(gameCenter: gameCenter)
+                ownerSync.activate(gameCenter: gameCenter, play: model)
                 Task { await commerce.refresh() }
             }
             UIApplication.shared.isIdleTimerDisabled = phase == .active && keepAwake
@@ -266,11 +298,18 @@ struct ContentView: View {
         .onChange(of: keepAwake) { _, value in
             UIApplication.shared.isIdleTimerDisabled = scenePhase == .active && value
         }
+        .onChange(of: gameCenter.accountID) { _, _ in
+            model.sample()
+            ownerSync.activate(gameCenter: gameCenter, play: model)
+        }
+        .onReceive(gameCenter.$accountID.removeDuplicates()) { id in
+            if ownerSync.observeAccountChange(id) { model.invalidateCompetitionInterval() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             if UIApplication.shared.applicationState == .active {
                 model.setActive(true)
                 gameCenter.activate()
-                ownerSync.activate(gameCenter: gameCenter)
+                ownerSync.activate(gameCenter: gameCenter, play: model)
                 UIApplication.shared.isIdleTimerDisabled = keepAwake
             }
         }
@@ -282,10 +321,11 @@ struct ContentView: View {
             model.sample()
         }
         .onReceive(timer) { _ in
-            model.sample()
             if scenePhase == .active {
+                model.setActive(UIApplication.shared.applicationState == .active)
                 gameCenter.activate()
-                ownerSync.tick(gameCenter: gameCenter, snapshot: { try model.persistedCompetitionSnapshot() })
+                model.sample()
+                ownerSync.tick(gameCenter: gameCenter, play: model)
             }
         }
     }

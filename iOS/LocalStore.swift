@@ -69,13 +69,13 @@ struct LocalStore {
         let bytes = try JSONEncoder().encode(Envelope(payload: payload, mac: mac))
         try bytes.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
-    func load() throws -> PlayState {
-        let state = try loadValue(PlayState.self, defaultValue: PlayState())
-        guard state.isValid else { throw StoreError.invalidData }
-        return state
+    func load() throws -> PlaySave {
+        let value = try loadValue(PlaySave.self, defaultValue: PlaySave())
+        guard value.isValid else { throw StoreError.invalidData }
+        return value
     }
-    func save(_ state: PlayState) throws {
-        guard state.isValid else { throw StoreError.invalidData }
-        try saveValue(state)
+    func save(_ value: PlaySave) throws {
+        guard value.isValid else { throw StoreError.invalidData }
+        try saveValue(value)
     }
 }

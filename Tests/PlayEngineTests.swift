@@ -38,4 +38,63 @@ final class PlayEngineTests: XCTestCase {
         e.stop(at: 4_500_000_000, wall: epoch.addingTimeInterval(4.5))
         XCTAssertEqual(e.state.seconds, 1)
     }
+
+    func testOwnerPlaySurvivesAccountChangesSignOutAndRelaunch() throws {
+        var engine = PlayEngine()
+        engine.bindOwner("T:owner", initial: engine.state)
+        engine.start(at: 0, wall: epoch, playerID: "T:owner")
+        engine.poke(count: 800, playerID: "T:owner")
+        engine.sample(at: 1_000_000_000, wall: epoch.addingTimeInterval(1), playerID: "T:owner")
+        engine.poke(count: 39, playerID: "T:other")
+        engine.poke(count: 2)
+        engine.poke(count: 17, playerID: "T:owner")
+        engine.sample(at: 3_000_000_000, wall: epoch.addingTimeInterval(3), playerID: "T:owner")
+        engine.stop(at: 4_000_000_000, wall: epoch.addingTimeInterval(4), playerID: "T:owner")
+        XCTAssertEqual(engine.state.taps, 858)
+        XCTAssertEqual(engine.owner?.state.taps, 817)
+        XCTAssertEqual(engine.owner?.state.seconds, 2)
+
+        let encoded = try JSONEncoder().encode(engine.save)
+        let saved = try JSONDecoder().decode(PlaySave.self, from: encoded)
+        XCTAssertTrue(saved.isValid)
+        XCTAssertEqual(try JSONDecoder().decode(PlayState.self, from: encoded), engine.state)
+        var relaunched = PlayEngine(save: saved)
+        relaunched.start(at: 0, wall: epoch.addingTimeInterval(100))
+        relaunched.poke(count: 5)
+        relaunched.sample(at: 1_000_000_000, wall: epoch.addingTimeInterval(101), playerID: "T:owner")
+        relaunched.stop(at: 2_000_000_000, wall: epoch.addingTimeInterval(102), playerID: "T:owner")
+        XCTAssertEqual(relaunched.state.taps, 863)
+        XCTAssertEqual(relaunched.state.seconds, 6)
+        XCTAssertEqual(relaunched.owner?.state.taps, 817)
+        XCTAssertEqual(relaunched.owner?.state.seconds, 3)
+    }
+
+    func testLegacyGuestSaveAndFrozenZeroTapBatchMigrateWithoutCreditingAmbiguousTaps() throws {
+        let old = PlayState(elapsedNanoseconds: 30_000_000_000, taps: 21)
+        let legacy = try JSONDecoder().decode(PlaySave.self, from: JSONEncoder().encode(old))
+        XCTAssertEqual(legacy.guest, old)
+        XCTAssertNil(legacy.owner)
+        var engine = PlayEngine(save: legacy)
+        let key = Data(repeating: 0, count: 32).base64EncodedString()
+        var checkpoint = try CompetitionCheckpoint(playerID: "T:owner", keyID: key, local: PlayState(),
+            remote: CompetitionStatus(status: "active", sequence: 0, elapsedMs: 0, taps: 0,
+                version: 0, publishedVersion: 0, lastSyncMs: 0, resetGeneration: 0))
+        let frozen = try XCTUnwrap(checkpoint.prepare(local: PlayState(elapsedNanoseconds: 3_000_000_000)))
+
+        engine.restoreOwner(from: checkpoint)
+        engine.start(at: 0, wall: epoch, playerID: "T:owner")
+        engine.poke(count: 33, playerID: "T:owner")
+        engine.sample(at: 2_000_000_000, wall: epoch.addingTimeInterval(2), playerID: "T:owner")
+        let scoped = try XCTUnwrap(engine.owner?.state)
+        XCTAssertEqual(try checkpoint.prepare(local: scoped), frozen)
+        let accepted = CompetitionStatus(status: "active", sequence: 1, elapsedMs: 3_000, taps: 0,
+            version: 1, publishedVersion: 0, lastSyncMs: 100, resetGeneration: 0)
+        XCTAssertEqual(checkpoint.reconcile(accepted), .accepted)
+        let next = try XCTUnwrap(checkpoint.prepare(local: scoped))
+        XCTAssertEqual(next.batch.sequence, 2)
+        XCTAssertEqual(next.batch.taps, 33)
+        XCTAssertEqual(next.batch.elapsedMs, 2_000)
+        XCTAssertEqual(engine.state.taps, 54)
+        XCTAssertTrue(engine.save.isValid)
+    }
 }

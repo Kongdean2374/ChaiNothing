@@ -18,7 +18,7 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
     @Published private(set) var authenticated = false
     @Published private(set) var remoteProgress = GameCenterRemoteProgress()
     @Published private(set) var syncState: GameCenterRemoteProgress.State = .signedOut
-    private var accountID: String?
+    @Published private(set) var accountID: String?
     private var syncTask: Task<Void, Never>?
     private var syncGeneration = UUID()
 
@@ -76,12 +76,10 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
     @Published private(set) var authenticationPending = false
     private var started = false
     private var lastHandlerInstall: TimeInterval = -1000
-    private var automaticPromptUsed = false
+    private static var automaticPromptUsed = false
+    private var handlerGeneration = UUID()
     private weak var presentedLogin: UIViewController?
-    var verifiedPlayerID: String? {
-        let player = GKLocalPlayer.local
-        return player.isAuthenticated ? player.teamPlayerID : nil
-    }
+    var verifiedPlayerID: String? { GameCenterIdentityProof.currentPlayerID }
     private var requested: Destination?
     private var loginController: UIViewController?
 
@@ -113,9 +111,11 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
         authenticationPending = !GKLocalPlayer.local.isAuthenticated
         started = true
         lastHandlerInstall = ProcessInfo.processInfo.systemUptime
+        let generation = UUID()
+        handlerGeneration = generation
         GKLocalPlayer.local.authenticateHandler = { [weak self] controller, _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.handlerGeneration == generation else { return }
                 self.loginController = controller
                 self.refreshAuthentication()
                 self.authenticationPending = controller != nil && !self.authenticated
@@ -146,9 +146,9 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
         guard !presenter.isBeingDismissed, !presenter.isBeingPresented,
               presenter.viewIfLoaded?.window != nil else { return }
         if let login = loginController {
-            guard requested != nil || (!automaticPromptUsed && presenter === root),
+            guard requested != nil || (!Self.automaticPromptUsed && presenter === root),
                   login.presentingViewController == nil, presentedLogin == nil else { return }
-            automaticPromptUsed = true
+            Self.automaticPromptUsed = true
             presentedLogin = login
             loginController = nil
             requested = nil

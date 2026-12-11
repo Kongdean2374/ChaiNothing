@@ -95,7 +95,7 @@ private struct OwnerCompetitionView: View {
     @State private var confirmEnrollment = false
 
     private var ready: Bool {
-        gameCenter.authenticated && CompetitionAPI.validOwnerToken(session.token) &&
+        gameCenter.authenticated && CompetitionAPI.validOwnerToken(session.currentToken) &&
         !session.busy && scenePhase == .active
     }
     private var local: CompetitionTotals { CompetitionTotals(play: play.state) }
@@ -107,7 +107,7 @@ private struct OwnerCompetitionView: View {
     private var disabledReason: String? {
         if session.busy { return commerceText("正在同步，請勿重複操作", "Sync in progress") }
         if !gameCenter.authenticated { return commerceText("等待 Game Center 登入", "Waiting for Game Center sign-in") }
-        if !CompetitionAPI.validOwnerToken(session.token) { return commerceText("請輸入有效的私人授權金鑰", "Enter a valid private access token") }
+        if !CompetitionAPI.validOwnerToken(session.currentToken) { return commerceText("請輸入有效的私人授權金鑰", "Enter a valid private access token") }
         if checkpoint == nil { return commerceText("請先註冊測試裝置", "Enroll the test device first") }
         return nil
     }
@@ -130,35 +130,40 @@ private struct OwnerCompetitionView: View {
         VStack(alignment: .leading, spacing: 8) {
             NothingLabel(commerceText("私人同步驗收", "Private sync test"))
             SecureField(commerceText("限時授權金鑰", "Temporary access token"), text: Binding(
-                get: { session.token }, set: { session.token = $0; session.tokenChanged() }))
+                get: { session.currentToken },
+                set: { session.updateToken($0) }))
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .font(.caption.monospaced()).disabled(session.busy)
+                .font(.caption.monospaced()).disabled(session.busy || !gameCenter.authenticated)
             Toggle(commerceText("記住測試金鑰（僅本機）", "Remember test token on this device"), isOn: Binding(
                 get: { session.remembering }, set: { session.rememberToken($0) }))
-                .disabled(session.busy || !CompetitionAPI.validOwnerToken(session.token))
+                .disabled(session.busy || !CompetitionAPI.validOwnerToken(session.currentToken))
             Toggle(commerceText("自動同步（前景）", "Automatic sync in foreground"), isOn: Binding(
                 get: { session.automatic }, set: { session.setAutomatic($0) }))
-                .disabled(session.busy || !CompetitionAPI.validOwnerToken(session.token))
+                .disabled(session.busy || !CompetitionAPI.validOwnerToken(session.currentToken))
             Button(commerceText("清除記住的金鑰", "Forget saved token")) { session.forget() }
-                .disabled(session.busy)
+                .disabled(session.busy || !gameCenter.authenticated)
             Divider()
             totals(commerceText("本機總紀錄", "Local total"), ms: local.elapsedMs, taps: local.taps)
             if let checkpoint {
-                totals(commerceText("伺服器已確認", "Server confirmed"), ms: checkpoint.remoteElapsedMs, taps: checkpoint.remoteTaps)
-                if let delta = local.delta(from: checkpoint.baseline) {
+                totals(commerceText("上次確認的伺服器紀錄", "Last confirmed server totals"), ms: checkpoint.remoteElapsedMs, taps: checkpoint.remoteTaps)
+                if let scoped = play.competitionState(for: checkpoint.playerID),
+                   let delta = CompetitionTotals(play: scoped).delta(from: checkpoint.baseline) {
                     totals(commerceText("尚未確認（含待傳送）", "Not yet confirmed (including pending)"), ms: delta.elapsedMs, taps: delta.taps)
+                    if checkpoint.resetGeneration == 0,
+                       local.elapsedMs >= checkpoint.remoteElapsedMs,
+                       local.taps >= checkpoint.remoteTaps,
+                       local.elapsedMs - checkpoint.remoteElapsedMs >= delta.elapsedMs,
+                       local.taps - checkpoint.remoteTaps >= delta.taps {
+                        totals(commerceText("僅保留於本機（不列入競賽）", "Local only (not competitive)"),
+                               ms: local.elapsedMs - checkpoint.remoteElapsedMs - delta.elapsedMs,
+                               taps: local.taps - checkpoint.remoteTaps - delta.taps)
+                    }
                 } else {
                     Text(commerceText("本機與基準不一致，請勿清除存檔", "Local totals differ from baseline; do not erase saves"))
                         .foregroundStyle(.orange).font(.caption)
                 }
                 if let pending = checkpoint.pending {
                     totals(commerceText("已固定的待確認批次", "Frozen unconfirmed batch"), ms: pending.batch.elapsedMs, taps: pending.batch.taps)
-                }
-                if checkpoint.resetGeneration == 0, checkpoint.baseline.elapsedMs >= checkpoint.remoteElapsedMs,
-                   checkpoint.baseline.taps >= checkpoint.remoteTaps {
-                    totals(commerceText("註冊前紀錄（不列入競賽）", "Pre-enrollment records (not competitive)"),
-                           ms: checkpoint.baseline.elapsedMs - checkpoint.remoteElapsedMs,
-                           taps: checkpoint.baseline.taps - checkpoint.remoteTaps)
                 }
                 if let stamp = checkpoint.lastSyncMs, checkpoint.sequence > 0 {
                     Text(commerceText("上次成功同步：", "Last successful sync: ") +
@@ -177,7 +182,7 @@ private struct OwnerCompetitionView: View {
             }.disabled(!ready || checkpoint != nil)
             Button(session.remainingSeconds > 0 ? commerceText("同步冷卻中", "Sync cooling down") :
                    commerceText("同步測試紀錄", "Sync test records")) {
-                Task { await session.run(enroll: false, gameCenter: gameCenter, snapshot: { try play.persistedCompetitionSnapshot() }) }
+                Task { await session.run(enroll: false, gameCenter: gameCenter, play: play) }
             }.disabled(!ready || checkpoint == nil || session.remainingSeconds > 0)
             if let disabledReason { Text(disabledReason).font(.caption).foregroundStyle(.secondary) }
             if session.busy { ProgressView() }
@@ -185,11 +190,11 @@ private struct OwnerCompetitionView: View {
             Text(commerceText("測試紀錄與正式排行榜分離；離線遊玩仍會保存至本機。", "Test records are isolated from public rankings; offline play remains local."))
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .onAppear { session.activate(gameCenter: gameCenter) }
+        .onAppear { session.activate(gameCenter: gameCenter, play: play) }
         .confirmationDialog(commerceText("註冊私人測試裝置？", "Enroll private test device?"),
             isPresented: $confirmEnrollment, titleVisibility: .visible) {
             Button(commerceText("註冊", "Enroll")) {
-                Task { await session.run(enroll: true, gameCenter: gameCenter, snapshot: { try play.persistedCompetitionSnapshot() }) }
+                Task { await session.run(enroll: true, gameCenter: gameCenter, play: play) }
             }
             Button(commerceText("取消", "Cancel"), role: .cancel) {}
         } message: {
