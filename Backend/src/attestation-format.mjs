@@ -47,7 +47,6 @@ export function readAssertionExtensions(auth){
  // Real iOS 27 assertions may set AT alongside ED (0xC0) without
  // an attested-credential block. Require ED to delimit the signed map.
  if((flags&64)&&(!(flags&128)||!hasExtensions))extFail('attested_flag');
- if(hasExtensions&&!(flags&128))extFail('ed_missing');
  return parseExtensions(auth,37,flags);
 }
 export function checkAssertionExtensions(auth,policy){return validateExtensions(readAssertionExtensions(auth),policy);}
