@@ -44,7 +44,7 @@ export async function verifyAssertionCore({authenticatorData,signature,requestBy
     // counter are the signed extensions, not a credential block.
     const flags=authenticatorData[32],extended=authenticatorData.length>37;
     if ((flags&0x40) && (!(flags&0x80)||!extended)) return null;
-    if (Boolean(flags&0x80)!==extended) return null;
+    if ((flags&0x80)&&!extended) return null;
     if (extended&&!allowExtensions) return null;
     const counter=new DataView(authenticatorData.buffer,authenticatorData.byteOffset,37).getUint32(33,false);
     if(counter<=lastCounter) return null;
