@@ -89,11 +89,13 @@ export async function exerciseCompetition(db,{inspectCounter=async playerId=>db.
  const sync={...current,nonce:n,batch,assertion};
  const badCBOR=await call('/v1/sync',{...sync,assertion:base64(Uint8Array.of(0xa0))});
  check(badCBOR.status===409&&badCBOR.body.code==='verification_assertion_cbor','owner CBOR error stage');
- const badExtensions=base64(cbor(new Map([['signature',signature],['authenticatorData',join(data,Uint8Array.of(0xa0))]])));
+ const edData=data.slice();edData[32]=0xc0;
+ const badExtensions=base64(cbor(new Map([['signature',signature],['authenticatorData',join(edData,Uint8Array.of(0xa0))]])));
  const badPolicy=await call('/v1/sync',{...sync,assertion:badExtensions});
  check(badPolicy.status===409&&badPolicy.body.code==='ext_category_encoding','owner signed extensions error stage');
- async function withExtensions(category,version){
-  const extended=join(data,cbor(new Map([['apple_validation_category_01',Uint8Array.of(category,0,0,0)],['apple_bundle_version_01',version]])));
+ async function withExtensions(category,version,flags=0xc0){
+  const header=data.slice();header[32]=flags;
+  const extended=join(header,cbor(new Map([['apple_validation_category_01',Uint8Array.of(category,0,0,0)],['apple_bundle_version_01',version]])));
   const signed=der(new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},device.privateKey,await hash(join(extended,await hash(signedBytes))))));
   return base64(cbor(new Map([['signature',signed],['authenticatorData',extended]])));
  }
@@ -104,11 +106,19 @@ export async function exerciseCompetition(db,{inspectCounter=async playerId=>db.
  const forgedMetadata=await call('/v1/sync',{...sync,assertion:await withExtensions(2,'1012.1'),batch:{...batch,taps:18}});
  check(forgedMetadata.status===403&&forgedMetadata.body.code==='invalid_assertion','do not reveal unverified metadata');
  check((await call('/v1/sync',{...sync,batch:{...batch,taps:18}})).status===403,'tampered batch');
- check((await call('/v1/sync',sync)).status===200,'signed sync commit');
+ for(const flags of [0x40]){
+  const unmarked=await call('/v1/sync',{...sync,assertion:await withExtensions(1,'fixture',flags)});
+  check(unmarked.status===409,'reject unmarked signed extensions');
+ }
+ const legacyExtended={...sync,assertion:await withExtensions(1,'fixture',0)};
+ check((await call('/v1/sync',{...legacyExtended,batch:{...batch,taps:18}})).status===403,'legacy unmarked extensions still checked cryptographically');
+ const good={...sync,assertion:await withExtensions(1,'fixture')};
+ check((await call('/v1/sync',good)).status===200,'signed iOS 27 AT+ED sync commit');
+ check((await call('/v1/sync',good)).status!==200,'iOS 27 replay rejected');
  check((await call('/v1/sync',sync)).status!==200,'sync replay');
  const saved=await call('/v1/status',current);
  check(saved.status===200&&saved.body.sequence===1&&saved.body.elapsedMs===10000&&saved.body.taps===17,'exact totals persisted once');
  const d=await inspectCounter(playerId);
  check(d?.assertion_counter===1,'counter persisted');
- return {enrollment:true,sync:true,replayRejected:true,tamperRejected:true,exactTotals:true,syntheticTrust:true,verificationStageDiagnostics:true};
+ return {enrollment:true,sync:true,replayRejected:true,tamperRejected:true,exactTotals:true,syntheticTrust:true,verificationStageDiagnostics:true,ios27AssertionFlags:true};
 }
