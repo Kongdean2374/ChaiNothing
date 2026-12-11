@@ -25,4 +25,8 @@ jobs:
           const j=await r.json();
           if(!r.ok||!j.success||!j.result?.[0]?.results?.[0])throw Error('D1 query failed HTTP '+r.status);
           console.log(JSON.stringify(j.result[0].results[0]));
+          const probe=await fetch('https://api.cloudflare.com/client/v4/accounts/'+CF_ACCOUNT+'/d1/database/'+CF_D1+'/query',{method:'POST',headers:{Authorization:'Bearer '+CF_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({sql:"SELECT typeof(public_key) AS storageType,length(public_key) AS byteLength,count(*) AS count FROM owner_devices GROUP BY 1,2 LIMIT 8",params:[]}),redirect:'error',signal:AbortSignal.timeout(15000)});
+          const p=await probe.json();
+          if(!probe.ok||!p.success)throw Error('D1 storage shape query failed');
+          console.log(JSON.stringify({keyStorage:p.result[0].results}));
           JS
