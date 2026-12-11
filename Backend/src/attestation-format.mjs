@@ -15,25 +15,51 @@ export function decodeAssertion(raw){
  const m=requireMap(exactCBOR(raw,8192),['signature','authenticatorData']);
  return {signature:bytes(m.get('signature'),8,72),authenticatorData:bytes(m.get('authenticatorData'),37,4096)};
 }
-function extensions(auth,offset,flags,policy){
+// Closed set of error codes: no raw CBOR, identities or signatures exposed.
+export class ExtensionFailure extends Error {
+ constructor(code){super(code);this.code=code;}
+}
+const extFail=code=>{throw new ExtensionFailure(code);};
+function parseExtensions(auth,offset,flags){
  if(offset===auth.length){
-  if((flags&128)||policy.requireExtensions!==false)throw Error('Missing required signed extensions');
+  if(flags&128)extFail('ed_missing');
   return null;
  }
- // Apple App Attest examples can append signed CBOR even without the ED flag.
- // Require exact CBOR consumption and policy checks regardless of flag.
- const e=exactCBOR(auth.subarray(offset),4096);
- if(!(e instanceof Map))throw Error('Invalid extensions');
+ // Apple samples can append signed CBOR even without ED.
+ let e;try{e=exactCBOR(auth.subarray(offset),4096);}catch{extFail('cbor');}
+ if(!(e instanceof Map))extFail('map');
  const encoded=e.get('apple_validation_category_01'),version=e.get('apple_bundle_version_01');
- if(!(encoded instanceof Uint8Array)||encoded.length!==4)throw Error('Invalid validation category encoding');
- const cat=new DataView(encoded.buffer,encoded.byteOffset,4).getUint32(0,true);
- if(!Array.isArray(policy.categories)||!policy.categories.includes(cat)||typeof version!=='string'||!Array.isArray(policy.versions)||!policy.versions.includes(version))throw Error('Unapproved app category/version');
- return {category:cat,version};
+ if(!(encoded instanceof Uint8Array)||encoded.length!==4)extFail('category_encoding');
+ if(typeof version!=='string')extFail('version_encoding');
+ const category=new DataView(encoded.buffer,encoded.byteOffset,4).getUint32(0,true);
+ return {category,version};
 }
-export function checkAssertionExtensions(auth,policy){
+function validateExtensions(metadata,policy){
+ if(!metadata){if(policy.requireExtensions!==false)extFail('required');return null;}
+ if(!Array.isArray(policy.categories)||!policy.categories.includes(metadata.category))extFail('category');
+ if(!Array.isArray(policy.versions)||!policy.versions.includes(metadata.version))extFail('version');
+ return metadata;
+}
+function extensions(auth,offset,flags,policy){return validateExtensions(parseExtensions(auth,offset,flags),policy);}
+export function readAssertionExtensions(auth){
  bytes(auth,37,4096);
- if(auth[32]&64)throw Error('Unexpected attested credential flag');
- return extensions(auth,37,auth[32],policy);
+ if(auth[32]&64)extFail('attested_flag');
+ return parseExtensions(auth,37,auth[32]);
+}
+export function checkAssertionExtensions(auth,policy){return validateExtensions(readAssertionExtensions(auth),policy);}
+export function ownerExtensionError(error,verifiedMetadata){
+ if(!(error instanceof ExtensionFailure))return 'verification_assertion_extensions';
+ const allowed=['ed_missing','cbor','map','category_encoding','version_encoding','required','category','version','attested_flag'];
+ if(!allowed.includes(error.code))return 'verification_assertion_extensions';
+ // Include bounded numeric metadata only after the caller has verified the
+ // complete assertion signature and RP ID/counter. Never echo arbitrary text.
+ if(verifiedMetadata&&['category','version'].includes(error.code)){
+  const {category,version}=verifiedMetadata;
+  const safeVersion=typeof version==='string'&&/^\d{1,10}(?:\.\d{1,10}){0,2}$/.test(version)&&version.length<=20?version.replaceAll('.','_'):'other';
+  if(Number.isInteger(category)&&category>=0&&category<=4294967295)
+   return 'ext_'+error.code+'_c'+category+'_v'+safeVersion;
+ }
+ return 'ext_'+error.code;
 }
 // Chain validation and receipt validation must be supplied by a trusted server
 // adapter, never by the caller or HTTP JSON. No production adapter is wired.
