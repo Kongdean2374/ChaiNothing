@@ -43,8 +43,12 @@ function validateExtensions(metadata,policy){
 function extensions(auth,offset,flags,policy){return validateExtensions(parseExtensions(auth,offset,flags),policy);}
 export function readAssertionExtensions(auth){
  bytes(auth,37,4096);
- if(auth[32]&64)extFail('attested_flag');
- return parseExtensions(auth,37,auth[32]);
+ const flags=auth[32],hasExtensions=auth.length>37;
+ // Real iOS 27 assertions may set AT alongside ED (0xC0) without
+ // an attested-credential block. Require ED to delimit the signed map.
+ if((flags&64)&&(!(flags&128)||!hasExtensions))extFail('attested_flag');
+ if(hasExtensions&&!(flags&128))extFail('ed_missing');
+ return parseExtensions(auth,37,flags);
 }
 export function checkAssertionExtensions(auth,policy){return validateExtensions(readAssertionExtensions(auth),policy);}
 export function ownerExtensionError(error,verifiedMetadata){
