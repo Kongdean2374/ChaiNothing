@@ -38,6 +38,7 @@ final class CompetitionSyncRunner {
             challenge: { try await api.challenge(proof: $0, keyID: $1, enrollment: false) },
             assertion: { try await DeviceAttestation.assert(keyId: $0, requestBytes: $1) },
             submit: { try await api.sync(proof: $0, keyID: $1, challenge: $2, batch: $3, assertion: $4) },
+            nowMs: { api.serverTimeMs ?? Int64(Date().timeIntervalSince1970 * 1000) },
             observedStatus: observedStatus))
     }
 
@@ -51,6 +52,7 @@ final class CompetitionSyncRunner {
         guard proof.teamPlayerId == checkpoint.playerID else { throw Failure.wrongAccount }
         let remote = try await deps.status(proof, checkpoint.keyID)
         deps.observedStatus(remote)
+        let priorLastSync = checkpoint.lastSyncMs
         switch checkpoint.reconcile(remote) {
         case .restricted: return .restricted
         case .resetRequired: return .resetRequired
@@ -59,7 +61,8 @@ final class CompetitionSyncRunner {
             try deps.save(checkpoint)
             // One accepted batch per invocation. Further deltas wait for the next interval.
             return .synchronized
-        case .current, .retryPending: break
+        case .current, .retryPending:
+            if checkpoint.lastSyncMs != priorLastSync { try deps.save(checkpoint) }
         }
         // Reconcile before checking cooldown, so a lost response is still recoverable.
         let remaining = remote.lastSyncMs + 300_000 - deps.nowMs()
