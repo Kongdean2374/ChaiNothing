@@ -65,6 +65,8 @@ final class CompetitionAPI {
     static func validOwnerToken(_ token: String) -> Bool {
         token.utf8.count == 64 && token.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
+    // HTTPS response time is used for cooldown hints, never for authorization.
+    private(set) var serverTimeMs: Int64?
     private let origin: URL
     private let session: URLSession
     init(origin: URL, ownerToken: String? = nil) throws {
@@ -105,6 +107,16 @@ final class CompetitionAPI {
         for try await byte in stream {
             guard data.count < 16 * 1024 else { throw Failure.responseTooLarge }
             data.append(byte)
+        }
+        serverTimeMs = nil
+        if let header = http.value(forHTTPHeaderField: "Date") {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+            if let date = formatter.date(from: header) {
+                serverTimeMs = Int64(date.timeIntervalSince1970 * 1000)
+            }
         }
         guard http.statusCode == 200 else {
             let detail = try? JSONDecoder().decode(FailureEnvelope.self, from: data)
