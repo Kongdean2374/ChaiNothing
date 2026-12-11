@@ -25,6 +25,6 @@ export function makePrivateCompetitionHandler(options={}){
     versions:Object.freeze([...policy.versions])});
  const common={db,appId,policy:trustPolicy,resolveTrustedAppleKey,now};
  const enrollment=makeEnrollmentService({...common,environment,verifyChainAndReceipt});
- const competition=makeCompetitionService(common);
+ const competition=makeCompetitionService({...common,diagnosticErrors:options.diagnosticErrors===true});
  return makeCompetitionHttp({enabled:true,enrollment,competition});
 }
