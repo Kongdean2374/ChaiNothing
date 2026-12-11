@@ -32,6 +32,12 @@ struct GameCenterIdentityProof: Encodable, Sendable {
     }
 
     @MainActor
+    static func isCurrentPlayer(_ id: String) -> Bool {
+        let player = GKLocalPlayer.local
+        return player.isAuthenticated && player.teamPlayerID == id
+    }
+
+    @MainActor
     static func fetchForCompetition() async throws -> Self {
         let player = GKLocalPlayer.local
         guard player.isAuthenticated else { throw Failure.notAuthenticated }
