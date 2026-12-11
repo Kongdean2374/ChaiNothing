@@ -6,7 +6,7 @@ import {commitVerifiedBatch} from './persistence.mjs';
 
 // Internal service. Dependencies are trusted server configuration only.
 // Cannot be instantiated for public competition until real Apple fixtures pass.
-export function makeCompetitionService({db,appId,resolveTrustedAppleKey,policy,now=Date.now}){
+export function makeCompetitionService({db,appId,resolveTrustedAppleKey,policy,now=Date.now,diagnosticErrors=false}){
  if(!db||typeof appId!=='string'||!appId.endsWith('.cc.chaihome.nothing')||
  typeof resolveTrustedAppleKey!=='function'||!policy||typeof now!=='function')throw Error('Missing trusted configuration');
  async function context(proof,keyId,allowRestricted=false){
@@ -34,17 +34,22 @@ export function makeCompetitionService({db,appId,resolveTrustedAppleKey,policy,n
   async sync({proof,keyId,nonce,batch,assertion}){
    const row=await context(proof,keyId);
    if(!row)return {ok:false,code:'unauthorized'};
+   let stage='request_encoding';
    try{
     const requestBytes=syncRequestBytes({nonce,playerId:row.player_id,keyId,batch});
+    stage='assertion_cbor';
     const decoded=decodeAssertion(assertion);
+    stage='assertion_extensions';
     checkAssertionExtensions(decoded.authenticatorData,policy);
+    stage='stored_key';
     const stored=row.public_key;
     const spki=stored instanceof ArrayBuffer?stored:Uint8Array.from(stored);
     const key=await crypto.subtle.importKey('spki',spki,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+    stage='assertion_signature';
     const result=await verifyAssertionCore({...decoded,requestBytes},{appId,publicKey:key,lastCounter:row.assertion_counter,allowExtensions:true});
     if(!result)return {ok:false,code:'invalid_assertion'};
     return commitVerifiedBatch(db,{playerId:row.player_id},{keyId,counter:result.counter},batch,now(),nonce);
-   }catch{return {ok:false,code:'verification_failed'};}
+   }catch{return {ok:false,code:diagnosticErrors===true?'verification_'+stage:'verification_failed'};}
   }
  });
 }

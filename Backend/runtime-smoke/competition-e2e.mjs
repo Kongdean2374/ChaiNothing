@@ -45,7 +45,7 @@ export async function exerciseCompetition(db,{inspectCounter=async playerId=>db.
  const id=await hash(point),keyId=base64(id),rp=await hash(encoder.encode(appId));
  let trustedNonce=null;
  const handler=makePrivateCompetitionHandler({enabled:true,db,appId,environment:'production',
-  policy:{requireExtensions:false,categories:[1],versions:['fixture']},allowLegacyExtensions:true,
+  policy:{requireExtensions:false,categories:[1],versions:['fixture']},allowLegacyExtensions:true,diagnosticErrors:true,
   now:()=>now,resolveTrustedAppleKey:async()=>gc.publicKey,
   verifyChainAndReceipt:async input=>trustedNonce&&equal(input.receipt,receipt)&&input.appId===appId&&
     input.environment==='production'&&input.chain.length===2&&input.chain.every((b,i)=>equal(b,chain[i]))
@@ -87,6 +87,11 @@ export async function exerciseCompetition(db,{inspectCounter=async playerId=>db.
  const signature=der(new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},device.privateKey,await hash(join(data,await hash(signedBytes))))));
  const assertion=base64(cbor(new Map([['signature',signature],['authenticatorData',data]])));
  const sync={...current,nonce:n,batch,assertion};
+ const badCBOR=await call('/v1/sync',{...sync,assertion:base64(Uint8Array.of(0xa0))});
+ check(badCBOR.status===409&&badCBOR.body.code==='verification_assertion_cbor','owner CBOR error stage');
+ const badExtensions=base64(cbor(new Map([['signature',signature],['authenticatorData',join(data,Uint8Array.of(0xa0))]])));
+ const badPolicy=await call('/v1/sync',{...sync,assertion:badExtensions});
+ check(badPolicy.status===409&&badPolicy.body.code==='verification_assertion_extensions','owner signed extensions error stage');
  check((await call('/v1/sync',{...sync,batch:{...batch,taps:18}})).status===403,'tampered batch');
  check((await call('/v1/sync',sync)).status===200,'signed sync commit');
  check((await call('/v1/sync',sync)).status!==200,'sync replay');
@@ -94,5 +99,5 @@ export async function exerciseCompetition(db,{inspectCounter=async playerId=>db.
  check(saved.status===200&&saved.body.sequence===1&&saved.body.elapsedMs===10000&&saved.body.taps===17,'exact totals persisted once');
  const d=await inspectCounter(playerId);
  check(d?.assertion_counter===1,'counter persisted');
- return {enrollment:true,sync:true,replayRejected:true,tamperRejected:true,exactTotals:true,syntheticTrust:true};
+ return {enrollment:true,sync:true,replayRejected:true,tamperRejected:true,exactTotals:true,syntheticTrust:true,verificationStageDiagnostics:true};
 }

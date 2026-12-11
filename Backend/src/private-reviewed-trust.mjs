@@ -25,7 +25,7 @@ export async function loadPrivateReceiptRoot(send=fetch){
 export async function makeReviewedPrivateHandler({db,policy,now=Date.now,send=fetch}){
  const root=await loadPrivateReceiptRoot(send);
  return makeTrustedPrivateCompetition({enabled:true,db,appId:'D2VU5V6WFF.cc.chaihome.nothing',environment:'production',
-  policy,allowLegacyExtensions:true,now,send,receiptRootDER:root,receiptRootPin:appleReceiptRootG3Pin,
+  policy,allowLegacyExtensions:true,diagnosticErrors:true,now,send,receiptRootDER:root,receiptRootPin:appleReceiptRootG3Pin,
   gameCenterLeafPins:privateReviewPins.gameCenter,receiptSignerPins:privateReviewPins.receiptSigner,
   receiptIntermediatePins:privateReviewPins.receiptIntermediate});
 }
