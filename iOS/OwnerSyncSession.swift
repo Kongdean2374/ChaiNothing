@@ -69,6 +69,11 @@ final class OwnerSyncSession: ObservableObject {
         }
         if observedPlayerID != gameCenter.verifiedPlayerID {
             observedPlayerID = gameCenter.verifiedPlayerID
+            requiresManualRetry = false
+            nextAttempt = 0
+            deadline = 0
+            remainingSeconds = 0
+            result = ""
             reload(gameCenter: gameCenter)
         }
     }
@@ -146,6 +151,7 @@ final class OwnerSyncSession: ObservableObject {
               let player = gameCenter.verifiedPlayerID,
               CompetitionAPI.validOwnerToken(token) else { return }
         if !enroll && remainingSeconds > 0 { return }
+        nextAttempt = uptime + 30
         busy = true
         requiresManualRetry = false
         result = commerceText("處理中…", "Working…")
@@ -154,16 +160,20 @@ final class OwnerSyncSession: ObservableObject {
             reload(gameCenter: gameCenter)
         }
         do {
+            let checkedSnapshot: () throws -> PlayState = {
+                guard gameCenter.verifiedPlayerID == player else { throw CompetitionSyncRunner.Failure.wrongAccount }
+                return try snapshot()
+            }
             let api = try CompetitionAPI(origin: CompetitionAPI.ownerOrigin, ownerToken: token)
             if enroll {
-                let runner = CompetitionEnrollmentRunner(api: api, snapshot: snapshot)
+                let runner = CompetitionEnrollmentRunner(api: api, snapshot: checkedSnapshot)
                 switch try await runner.runExplicitEnrollment() {
                 case .enrolled: result = commerceText("測試裝置已註冊", "Test device enrolled")
                 case .alreadyEnrolled: result = commerceText("測試裝置已註冊，無須重複", "Already enrolled")
                 case .recovered: result = commerceText("已確認先前的註冊", "Enrollment recovered")
                 }
             } else {
-                let runner = CompetitionSyncRunner(api: api, snapshot: snapshot, observedStatus: { [weak self] status in
+                let runner = CompetitionSyncRunner(api: api, snapshot: checkedSnapshot, observedStatus: { [weak self] status in
                     guard let self, gameCenter.verifiedPlayerID == player else { return }
                     let now = api.serverTimeMs ?? Int64(Date().timeIntervalSince1970 * 1000)
                     self.setCooldown(ms: status.lastSyncMs + 300_000 - now)
