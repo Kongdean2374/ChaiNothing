@@ -104,6 +104,7 @@ struct ContentView: View {
     @AppStorage("haptics") private var haptics = true
     @AppStorage("keepAwake") private var keepAwake = false
     @StateObject private var gameCenter = GameCenterAccess()
+    @StateObject private var ownerSync = OwnerSyncSession()
     @StateObject private var commerce = CommerceModel()
     @AppStorage("nothingPlusColor") private var selectedColor = "white"
     @AppStorage("nothingPlusFont") private var selectedFont = "mono"
@@ -212,7 +213,7 @@ struct ContentView: View {
             else { withAnimation(.easeOut(duration: 0.12)) { pulseVisible = false } }
         }
         .preferredColorScheme(.dark)
-        .onAppear { commerce.start() }
+        .onAppear { commerce.start(); gameCenter.activate() }
         .task { await commerce.refresh() }
         .task {
             while !Task.isCancelled {
@@ -240,12 +241,13 @@ struct ContentView: View {
             Text(commerceText("請確認網路連線與 Game Center 登入。", "Check your connection and Game Center sign-in."))
         }
         .fullScreenCover(isPresented: $settings) {
-            NothingSettings(model: commerce, storageIssue: model.storageIssue, competitionSnapshot: { try model.persistedCompetitionSnapshot() }, gameCenter: gameCenter)
+            NothingSettings(model: commerce, play: model, gameCenter: gameCenter, ownerSync: ownerSync)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             model.setActive(phase == .active)
             if phase == .active {
-                gameCenter.refreshAuthentication()
+                gameCenter.activate()
+                ownerSync.activate(gameCenter: gameCenter)
                 Task { await commerce.refresh() }
             }
             UIApplication.shared.isIdleTimerDisabled = phase == .active && keepAwake
@@ -256,6 +258,8 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             if UIApplication.shared.applicationState == .active {
                 model.setActive(true)
+                gameCenter.activate()
+                ownerSync.activate(gameCenter: gameCenter)
                 UIApplication.shared.isIdleTimerDisabled = keepAwake
             }
         }
@@ -266,7 +270,13 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             model.sample()
         }
-        .onReceive(timer) { _ in model.sample() }
+        .onReceive(timer) { _ in
+            model.sample()
+            if scenePhase == .active {
+                gameCenter.activate()
+                ownerSync.tick(gameCenter: gameCenter, snapshot: { try model.persistedCompetitionSnapshot() })
+            }
+        }
     }
 }
 
