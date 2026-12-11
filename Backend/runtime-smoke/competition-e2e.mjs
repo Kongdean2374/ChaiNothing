@@ -106,10 +106,12 @@ export async function exerciseCompetition(db,{inspectCounter=async playerId=>db.
  const forgedMetadata=await call('/v1/sync',{...sync,assertion:await withExtensions(2,'1012.1'),batch:{...batch,taps:18}});
  check(forgedMetadata.status===403&&forgedMetadata.body.code==='invalid_assertion','do not reveal unverified metadata');
  check((await call('/v1/sync',{...sync,batch:{...batch,taps:18}})).status===403,'tampered batch');
- for(const flags of [0,0x40]){
+ for(const flags of [0x40]){
   const unmarked=await call('/v1/sync',{...sync,assertion:await withExtensions(1,'fixture',flags)});
   check(unmarked.status===409,'reject unmarked signed extensions');
  }
+ const legacyExtended={...sync,assertion:await withExtensions(1,'fixture',0)};
+ check((await call('/v1/sync',{...legacyExtended,batch:{...batch,taps:18}})).status===403,'legacy unmarked extensions still checked cryptographically');
  const good={...sync,assertion:await withExtensions(1,'fixture')};
  check((await call('/v1/sync',good)).status===200,'signed iOS 27 AT+ED sync commit');
  check((await call('/v1/sync',good)).status!==200,'iOS 27 replay rejected');
