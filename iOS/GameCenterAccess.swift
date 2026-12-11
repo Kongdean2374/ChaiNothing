@@ -68,21 +68,51 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
     @Published private(set) var unavailable = false
     @Published private(set) var showError = false
     func dismissError() { showError = false }
+    @Published private(set) var authenticationPending = false
     private var started = false
+    private var lastHandlerInstall: TimeInterval = -1000
+    private var automaticPromptUsed = false
+    private weak var presentedLogin: UIViewController?
+    var verifiedPlayerID: String? {
+        let player = GKLocalPlayer.local
+        return player.isAuthenticated ? player.teamPlayerID : nil
+    }
     private var requested: Destination?
     private var loginController: UIViewController?
 
-    private func start() {
-        guard !started || (!GKLocalPlayer.local.isAuthenticated && loginController == nil && unavailable) else { return }
+    // GameKit owns the credentials and persistent sign-in. Never restore a
+    // cached authenticated Boolean or submit on behalf of a stale player.
+    func activate() {
+        refreshAuthentication()
+        guard UIApplication.shared.applicationState == .active else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if authenticationPending && now - lastHandlerInstall >= 15 {
+            authenticationPending = false
+        }
+        if !started || (!authenticated && !authenticationPending &&
+                        loginController == nil && presentedLogin == nil &&
+                        now - lastHandlerInstall >= 30) {
+            start(force: true)
+        }
+        presentRequested()
+    }
+
+    private func start(force: Bool = false) {
+        guard !started || force else { return }
+        if presentedLogin != nil || loginController != nil { return }
         unavailable = false
+        authenticationPending = !GKLocalPlayer.local.isAuthenticated
         started = true
+        lastHandlerInstall = ProcessInfo.processInfo.systemUptime
         GKLocalPlayer.local.authenticateHandler = { [weak self] controller, error in
             Task { @MainActor in
                 guard let self else { return }
                 self.loginController = controller
                 self.refreshAuthentication()
-                self.unavailable = error != nil && !GKLocalPlayer.local.isAuthenticated
-                if self.requested != nil { self.presentRequested() }
+                self.authenticationPending = controller != nil && !self.authenticated
+                self.unavailable = controller == nil && !self.authenticated
+                if self.authenticated { self.loginController = nil }
+                self.presentRequested()
             }
         }
     }
@@ -90,28 +120,37 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
     func open(_ destination: Destination = .overview) {
         refreshAuthentication()
         requested = destination
-        start()
+        if !started || (!authenticated && loginController == nil && presentedLogin == nil &&
+                        (!authenticationPending || ProcessInfo.processInfo.systemUptime - lastHandlerInstall >= 15)) {
+            start(force: true)
+        }
         presentRequested()
     }
 
     private func presentRequested() {
-        guard let destination = requested else { return }
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }),
-            let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+        guard UIApplication.shared.applicationState == .active,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }),
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
         var presenter = root
         while let next = presenter.presentedViewController { presenter = next }
+        guard !presenter.isBeingDismissed, !presenter.isBeingPresented,
+              presenter.viewIfLoaded?.window != nil else { return }
         if let login = loginController {
-            guard login.presentingViewController == nil else { return }
+            guard requested != nil || (!automaticPromptUsed && presenter === root),
+                  login.presentingViewController == nil, presentedLogin == nil else { return }
+            automaticPromptUsed = true
+            presentedLogin = login
             loginController = nil
             requested = nil
             presenter.present(login, animated: true)
-        } else if GKLocalPlayer.local.isAuthenticated {
+        } else if let destination = requested, GKLocalPlayer.local.isAuthenticated {
+            guard !(presenter is GKGameCenterViewController), presentedLogin == nil else { return }
             requested = nil
             let controller = GKGameCenterViewController(state: destination.state)
             controller.gameCenterDelegate = self
             presenter.present(controller, animated: true)
-        } else if unavailable {
+        } else if requested != nil && unavailable {
             showError = true
             requested = nil
         }
