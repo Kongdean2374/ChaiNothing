@@ -18,6 +18,7 @@ final class PlayModel: ObservableObject {
     private let store = LocalStore()
     private let origin = ContinuousClock.now
     private var lastSave: Int64 = 0
+    private var lastSavedTaps: Int64 = 0
     private var loaded = false
     private let feedback = UIImpactFeedbackGenerator(style: .light)
     private var lastHaptic: Int64 = -1_000_000_000
@@ -33,6 +34,7 @@ final class PlayModel: ObservableObject {
                 do {
                     engine = PlayEngine(state: try store.load())
                     state = engine.state
+                    lastSavedTaps = state.taps
                     loaded = true
                     storageIssue = false
                 } catch {
@@ -59,9 +61,9 @@ final class PlayModel: ObservableObject {
         let previousAnomalies = engine.state.clockAnomalies
         engine.sample(at: now, wall: Date())
         if state != engine.state { state = engine.state }
-        if now - lastSave >= 5_000_000_000 || state.clockAnomalies != previousAnomalies {
+        let interval: Int64 = state.taps == lastSavedTaps ? 5_000_000_000 : 1_000_000_000
+        if now - lastSave >= interval || state.clockAnomalies != previousAnomalies {
             persist()
-            lastSave = now
         }
     }
 
@@ -70,6 +72,8 @@ final class PlayModel: ObservableObject {
         engine.poke(count: Int64(count))
         state = engine.state
         let now = tick()
+        // Coalesce rapid taps, but persist dirty tap counts at least once per second.
+        if now - lastSave >= 1_000_000_000 { sample() }
         if haptics && now - lastHaptic >= 50_000_000 {
             feedback.impactOccurred()
             feedback.prepare()
@@ -79,7 +83,12 @@ final class PlayModel: ObservableObject {
 
     private func persist() {
         guard loaded else { return }
-        do { try store.save(engine.state); storageIssue = false }
+        do {
+            try store.save(engine.state)
+            lastSave = tick()
+            lastSavedTaps = engine.state.taps
+            storageIssue = false
+        }
         catch { storageIssue = true }
     }
 
@@ -88,6 +97,8 @@ final class PlayModel: ObservableObject {
         guard loaded else { throw LocalStore.StoreError.invalidData }
         sample()
         try store.save(engine.state)
+        lastSave = tick()
+        lastSavedTaps = engine.state.taps
         storageIssue = false
         return engine.state
     }
