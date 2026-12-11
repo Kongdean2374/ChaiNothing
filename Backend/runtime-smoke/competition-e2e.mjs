@@ -91,7 +91,18 @@ export async function exerciseCompetition(db,{inspectCounter=async playerId=>db.
  check(badCBOR.status===409&&badCBOR.body.code==='verification_assertion_cbor','owner CBOR error stage');
  const badExtensions=base64(cbor(new Map([['signature',signature],['authenticatorData',join(data,Uint8Array.of(0xa0))]])));
  const badPolicy=await call('/v1/sync',{...sync,assertion:badExtensions});
- check(badPolicy.status===409&&badPolicy.body.code==='verification_assertion_extensions','owner signed extensions error stage');
+ check(badPolicy.status===409&&badPolicy.body.code==='ext_category_encoding','owner signed extensions error stage');
+ async function withExtensions(category,version){
+  const extended=join(data,cbor(new Map([['apple_validation_category_01',Uint8Array.of(category,0,0,0)],['apple_bundle_version_01',version]])));
+  const signed=der(new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},device.privateKey,await hash(join(extended,await hash(signedBytes))))));
+  return base64(cbor(new Map([['signature',signed],['authenticatorData',extended]])));
+ }
+ const wrongCategory=await call('/v1/sync',{...sync,assertion:await withExtensions(2,'1012.1')});
+ check(wrongCategory.status===409&&wrongCategory.body.code==='ext_category_c2_v1012_1','signed category mismatch');
+ const wrongVersion=await call('/v1/sync',{...sync,assertion:await withExtensions(1,'1012.1')});
+ check(wrongVersion.status===409&&wrongVersion.body.code==='ext_version_c1_v1012_1','signed version mismatch');
+ const forgedMetadata=await call('/v1/sync',{...sync,assertion:await withExtensions(2,'1012.1'),batch:{...batch,taps:18}});
+ check(forgedMetadata.status===403&&forgedMetadata.body.code==='invalid_assertion','do not reveal unverified metadata');
  check((await call('/v1/sync',{...sync,batch:{...batch,taps:18}})).status===403,'tampered batch');
  check((await call('/v1/sync',sync)).status===200,'signed sync commit');
  check((await call('/v1/sync',sync)).status!==200,'sync replay');
