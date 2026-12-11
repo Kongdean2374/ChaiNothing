@@ -82,7 +82,7 @@ export async function exerciseCompetition(db,{inspectCounter=async playerId=>db.
  const challenge=await call('/v1/sync/challenge',current);
  check(challenge.status===200&&challenge.body.ok,'sync challenge');
  const n=challenge.body.nonce,batch={sequence:1,elapsedMs:10000,taps:17,clockAnomalies:0};
- const data=join(rp,Uint8Array.of(0,0,0,0,1));
+ const data=join(rp,Uint8Array.of(0x40,0,0,0,1));
  const signedBytes=syncRequestBytes({nonce:n,playerId,keyId,batch});
  const signature=der(new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},device.privateKey,await hash(join(data,await hash(signedBytes))))));
  const assertion=base64(cbor(new Map([['signature',signature],['authenticatorData',data]])));
@@ -106,19 +106,33 @@ export async function exerciseCompetition(db,{inspectCounter=async playerId=>db.
  const forgedMetadata=await call('/v1/sync',{...sync,assertion:await withExtensions(2,'1012.1'),batch:{...batch,taps:18}});
  check(forgedMetadata.status===403&&forgedMetadata.body.code==='invalid_assertion','do not reveal unverified metadata');
  check((await call('/v1/sync',{...sync,batch:{...batch,taps:18}})).status===403,'tampered batch');
- for(const flags of [0x40]){
-  const unmarked=await call('/v1/sync',{...sync,assertion:await withExtensions(1,'fixture',flags)});
-  check(unmarked.status===409,'reject unmarked signed extensions');
- }
  const legacyExtended={...sync,assertion:await withExtensions(1,'fixture',0)};
  check((await call('/v1/sync',{...legacyExtended,batch:{...batch,taps:18}})).status===403,'legacy unmarked extensions still checked cryptographically');
- const good={...sync,assertion:await withExtensions(1,'fixture')};
- check((await call('/v1/sync',good)).status===200,'signed iOS 27 AT+ED sync commit');
- check((await call('/v1/sync',good)).status!==200,'iOS 27 replay rejected');
- check((await call('/v1/sync',sync)).status!==200,'sync replay');
- const saved=await call('/v1/status',current);
- check(saved.status===200&&saved.body.sequence===1&&saved.body.elapsedMs===10000&&saved.body.taps===17,'exact totals persisted once');
+ const unmarked={...sync,assertion:await withExtensions(1,'fixture',0x40)};
+ check((await call('/v1/sync',{...unmarked,batch:{...batch,taps:18}})).status===403,'AT-only signed extensions tamper rejected');
+ check((await call('/v1/sync',sync)).status===200,'genuine-layout AT-only 37-byte signed sync');
+ check((await call('/v1/sync',sync)).status!==200,'AT-only replay rejected');
+ const layouts=[{flags:0x40,alias:true},{flags:0xc0,alias:false},{flags:0,alias:false},{flags:0x80,alias:true}];
+ for(let i=0;i<layouts.length;i++){
+  now+=300001;
+  const fresh={proof:await proof(),keyId};
+  const ch=await call('/v1/sync/challenge',fresh);
+  check(ch.status===200,'next challenge');
+  const seq=i+2,{flags,alias}=layouts[i];
+  const b={...batch,sequence:seq};
+  const payload=syncRequestBytes({nonce:ch.body.nonce,playerId,keyId,batch:b});
+  const header=join(rp,Uint8Array.of(flags,0,0,0,seq));
+  const map=alias?new Map([['validationCategory',1],['bundleVersion','fixture']]):new Map([['apple_validation_category_01',Uint8Array.of(1,0,0,0)],['apple_bundle_version_01','fixture']]);
+  const auth=join(header,cbor(map));
+  const sig=der(new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},device.privateKey,await hash(join(auth,await hash(payload))))));
+  const next={...fresh,nonce:ch.body.nonce,batch:b,assertion:base64(cbor(new Map([['signature',sig],['authenticatorData',auth]])))};
+  check((await call('/v1/sync',{...next,batch:{...b,taps:18}})).status===403,'extension layout tamper rejected');
+  check((await call('/v1/sync',next)).status===200,'signed extension layout '+flags);
+  check((await call('/v1/sync',next)).status!==200,'extension replay rejected');
+ }
+ const saved=await call('/v1/status',{proof:await proof(),keyId});
+ check(saved.status===200&&saved.body.sequence===5&&saved.body.elapsedMs===50000&&saved.body.taps===85,'exact totals persisted once for each layout');
  const d=await inspectCounter(playerId);
- check(d?.assertion_counter===1,'counter persisted');
- return {enrollment:true,sync:true,replayRejected:true,tamperRejected:true,exactTotals:true,syntheticTrust:true,verificationStageDiagnostics:true,ios27AssertionFlags:true};
+ check(d?.assertion_counter===5,'counter persisted');
+ return {enrollment:true,sync:true,replayRejected:true,tamperRejected:true,exactTotals:true,syntheticTrust:true,verificationStageDiagnostics:true,ios27AssertionFlags:true,atOnly37ByteAssertion:true,allExtensionLayouts:true};
 }
