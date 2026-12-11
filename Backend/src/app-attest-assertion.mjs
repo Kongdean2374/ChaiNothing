@@ -40,10 +40,9 @@ export async function verifyAssertionCore({authenticatorData,signature,requestBy
         publicKey.algorithm.namedCurve!=='P-256') return null;
     const rpHash=await hash(new TextEncoder().encode(appId));
     if (!equal(authenticatorData.subarray(0,32),rpHash)) return null;
-    // iOS 27 can set both AT and ED in assertions. The bytes after the
-    // counter are the signed extensions, not a credential block.
+    // Genuine App Attest assertions can set AT even with only 37 bytes.
+    // The enrolled key is authoritative; extension policy is checked separately.
     const flags=authenticatorData[32],extended=authenticatorData.length>37;
-    if ((flags&0x40) && (!(flags&0x80)||!extended)) return null;
     if ((flags&0x80)&&!extended) return null;
     if (extended&&!allowExtensions) return null;
     const counter=new DataView(authenticatorData.buffer,authenticatorData.byteOffset,37).getUint32(33,false);

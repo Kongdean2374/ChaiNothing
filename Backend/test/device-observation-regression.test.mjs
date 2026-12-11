@@ -15,7 +15,8 @@ function der(raw){
 }
 test('synthetic regression for observed 37-byte assertion: nonce-as-message only, replay and tampering rejected',async()=>{
  const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
- const auth=new Uint8Array(37);auth.set(await hash(new TextEncoder().encode(appId)));auth[36]=1;
+ for(const flag of [0,0x40]){
+ const auth=new Uint8Array(37);auth.set(await hash(new TextEncoder().encode(appId)));auth[32]=flag;auth[36]=1;
  const requestBytes=new TextEncoder().encode('private diagnostic request');
  const nonce=await hash(join(auth,await hash(requestBytes)));
  const sig=der(new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},pair.privateKey,nonce)));
@@ -27,5 +28,6 @@ test('synthetic regression for observed 37-byte assertion: nonce-as-message only
  assert.equal(await verifyAssertionCore(input,{...options,appId:'WRONG'}),null);
  assert.throws(()=>checkAssertionExtensions(auth,{requireExtensions:true}));
  assert.equal(checkAssertionExtensions(auth,{requireExtensions:false}),null);
+ }
  // Synthetic bytes, not a genuine Apple fixture or a verified trust chain.
 });

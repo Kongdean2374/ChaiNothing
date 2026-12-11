@@ -20,7 +20,7 @@ export class ExtensionFailure extends Error {
  constructor(code){super(code);this.code=code;}
 }
 const extFail=code=>{throw new ExtensionFailure(code);};
-function parseExtensions(auth,offset,flags){
+function parseExtensions(auth,offset,flags,assertion=false){
  if(offset===auth.length){
   if(flags&128)extFail('ed_missing');
   return null;
@@ -28,11 +28,20 @@ function parseExtensions(auth,offset,flags){
  // Apple samples can append signed CBOR even without ED.
  let e;try{e=exactCBOR(auth.subarray(offset),4096);}catch{extFail('cbor');}
  if(!(e instanceof Map))extFail('map');
- const encoded=e.get('apple_validation_category_01'),version=e.get('apple_bundle_version_01');
- if(!(encoded instanceof Uint8Array)||encoded.length!==4)extFail('category_encoding');
- if(typeof version!=='string')extFail('version_encoding');
- const category=new DataView(encoded.buffer,encoded.byteOffset,4).getUint32(0,true);
- return {category,version};
+ const categoryKeys=['apple_validation_category_01',...(assertion?['validationCategory']:[])].filter(k=>e.has(k));
+ const versionKeys=['apple_bundle_version_01',...(assertion?['bundleVersion']:[])].filter(k=>e.has(k));
+ if(!categoryKeys.length)extFail('category_encoding');
+ if(!versionKeys.length)extFail('version_encoding');
+ const categories=categoryKeys.map(k=>{
+  const v=e.get(k);
+  if(v instanceof Uint8Array&&v.length===4)return new DataView(v.buffer,v.byteOffset,4).getUint32(0,true);
+  if(assertion&&Number.isInteger(v)&&v>=0&&v<=4294967295)return v;
+  extFail('category_encoding');
+ });
+ const versions=versionKeys.map(k=>e.get(k));
+ if(categories.some(v=>v!==categories[0]))extFail('category_encoding');
+ if(versions.some(v=>typeof v!=='string'||v!==versions[0]))extFail('version_encoding');
+ return {category:categories[0],version:versions[0]};
 }
 function validateExtensions(metadata,policy){
  if(!metadata){if(policy.requireExtensions!==false)extFail('required');return null;}
@@ -43,11 +52,11 @@ function validateExtensions(metadata,policy){
 function extensions(auth,offset,flags,policy){return validateExtensions(parseExtensions(auth,offset,flags),policy);}
 export function readAssertionExtensions(auth){
  bytes(auth,37,4096);
- const flags=auth[32],hasExtensions=auth.length>37;
- // Real iOS 27 assertions may set AT alongside ED (0xC0) without
- // an attested-credential block. Require ED to delimit the signed map.
- if((flags&64)&&(!(flags&128)||!hasExtensions))extFail('attested_flag');
- return parseExtensions(auth,37,flags);
+ // App Attest assertions use a fixed 37-byte header, even with AT set.
+ // Never parse a credential block or replace the enrolled key here.
+ // Exact signed CBOR follows the header, if present. Missing extensions
+ // remain subject to the existing explicit legacy policy.
+ return parseExtensions(auth,37,auth[32],true);
 }
 export function checkAssertionExtensions(auth,policy){return validateExtensions(readAssertionExtensions(auth),policy);}
 export function ownerExtensionError(error,verifiedMetadata){
