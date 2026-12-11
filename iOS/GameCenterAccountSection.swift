@@ -7,7 +7,7 @@ struct GameCenterAccountSection: View {
 
     private var status: String {
         switch gameCenter.syncState {
-        case .signedOut: return commerceText("尚未登入", "Not signed in")
+        case .signedOut: return gameCenter.authenticationPending ? commerceText("正在恢復登入…", "Restoring sign-in…") : commerceText("尚未登入，可離線遊玩", "Not signed in; offline play available")
         case .idle: return commerceText("等待讀取", "Waiting to refresh")
         case .loading: return commerceText("同步中…", "Refreshing…")
         case .complete: return commerceText("已同步線上紀錄", "Online records refreshed")
@@ -26,6 +26,7 @@ struct GameCenterAccountSection: View {
                     Image(systemName: gameCenter.authenticated ? "checkmark.circle" : "person.crop.circle")
                 }
             }
+            if !gameCenter.authenticated { NothingLabel(status) }
             if gameCenter.authenticated {
                 if let name = gameCenter.displayName { NothingLabel(commerceText("已登入 · ", "Signed in · ") + name) }
                 HStack {
@@ -63,6 +64,6 @@ struct GameCenterAccountSection: View {
                 }.font(.subheadline).foregroundStyle(.secondary)
             }
         }
-        .onAppear { gameCenter.refreshAuthentication() }
+        .onAppear { gameCenter.activate() }
     }
 }
