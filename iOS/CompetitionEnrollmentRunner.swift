@@ -45,11 +45,13 @@ final class CompetitionEnrollmentRunner {
         var attest: (String, Data) async throws -> Data
         var enroll: (GameCenterIdentityProof, String, CompetitionAPI.Challenge, Data) async throws -> Void
         var status: (GameCenterIdentityProof, String) async throws -> CompetitionStatus
+        var identityStillCurrent: (String) -> Bool = { _ in true }
     }
     private let deps: Dependencies
     private var busy = false
     init(dependencies: Dependencies) { deps = dependencies }
-    convenience init(api: CompetitionAPI, snapshot: @escaping () throws -> PlayState) {
+    convenience init(api: CompetitionAPI, snapshot: @escaping () throws -> PlayState,
+                     identityStillCurrent: @escaping (String) -> Bool) {
         let journal = CompetitionEnrollmentJournalStore(ownerMode: api.ownerMode)
         let checkpoint = CompetitionCheckpointStore(ownerMode: api.ownerMode)
         self.init(dependencies: .init(loadJournal: { try journal.load() },
@@ -62,7 +64,8 @@ final class CompetitionEnrollmentRunner {
             attest: { try await DeviceAttestation.attest(keyId: $0, challenge: $1) },
             enroll: { proof, key, challenge, attestation in
                 _ = try await api.enroll(proof: proof, keyID: key, challenge: challenge, attestation: attestation)
-            }, status: { try await api.status(proof: $0, keyID: $1) }))
+            }, status: { try await api.status(proof: $0, keyID: $1) },
+            identityStillCurrent: identityStillCurrent))
     }
 
     // Enrollment is explicit. Never repeat a potentially consumed Apple
@@ -72,6 +75,7 @@ final class CompetitionEnrollmentRunner {
         busy = true
         defer { busy = false }
         let identity = try await deps.proof()
+        guard deps.identityStillCurrent(identity.teamPlayerId) else { throw Failure.wrongAccount }
         let prior = try deps.loadJournal()
         if let prior {
             guard prior.valid else { throw Failure.invalidJournal }
@@ -104,19 +108,23 @@ final class CompetitionEnrollmentRunner {
             guard journal.valid else { throw Failure.invalidJournal }
             try deps.saveJournal(journal)
         }
+        guard deps.identityStillCurrent(identity.teamPlayerId) else { throw Failure.wrongAccount }
         let challenge = try await deps.challenge(identity, journal.keyID)
         let challengeBytes = try challenge.bytes()
         try Task.checkCancellation()
+        guard deps.identityStillCurrent(identity.teamPlayerId) else { throw Failure.wrongAccount }
         journal.phase = .attesting
         try deps.saveJournal(journal)
         let attestation = try await deps.attest(journal.keyID, challengeBytes)
         guard !attestation.isEmpty, attestation.count <= 65536 else { throw Failure.recoveryRequired }
         try Task.checkCancellation()
+        guard deps.identityStillCurrent(identity.teamPlayerId) else { throw Failure.wrongAccount }
         // Save before the request. Only the key and phase are kept, not the
         // Game Center proof, attestation blob, or challenge.
         journal.phase = .submitted
         try deps.saveJournal(journal)
         try await deps.enroll(identity, journal.keyID, challenge, attestation)
+        guard deps.identityStillCurrent(identity.teamPlayerId) else { throw Failure.wrongAccount }
         let remote = try await deps.status(identity, journal.keyID)
         try confirm(identity: identity, journal: journal, remote: remote)
         return .enrolled
@@ -124,6 +132,7 @@ final class CompetitionEnrollmentRunner {
     private func confirm(identity: GameCenterIdentityProof, journal: CompetitionEnrollmentJournal,
                          remote: CompetitionStatus) throws {
         guard journal.phase == .submitted, identity.teamPlayerId == journal.playerID else { throw Failure.invalidJournal }
+        guard deps.identityStillCurrent(identity.teamPlayerId) else { throw Failure.wrongAccount }
         // Take the baseline only AFTER authenticated zero totals are confirmed.
         // Guest play and play while an enrollment request is pending are excluded.
         let checkpoint = try CompetitionCheckpoint(playerID: journal.playerID, keyID: journal.keyID,

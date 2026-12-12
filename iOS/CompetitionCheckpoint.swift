@@ -79,6 +79,8 @@ struct CompetitionCheckpoint: Codable, Equatable {
     private(set) var remoteTaps: Int64
     private(set) var resetGeneration: Int64
     private(set) var pending: Pending?
+    // Optional for backwards compatibility with already installed builds.
+    private(set) var lastSyncMs: Int64? = nil
 
     static func validPlayer(_ id: String) -> Bool {
         !id.isEmpty && id.utf8.count <= 256 && id.utf8.allSatisfy { (33...126).contains($0) }
@@ -100,11 +102,13 @@ struct CompetitionCheckpoint: Codable, Equatable {
         remoteElapsedMs = 0
         remoteTaps = 0
         resetGeneration = 0
+        lastSyncMs = remote.lastSyncMs
     }
     var valid: Bool {
         guard Self.validPlayer(playerID), Self.validKey(keyID), baseline.valid,
               [sequence, remoteElapsedMs, remoteTaps, resetGeneration].allSatisfy({ (0...competitiveMax).contains($0) })
         else { return false }
+        if let lastSyncMs, !(0...competitiveMax).contains(lastSyncMs) { return false }
         guard let pending else { return true }
         guard sequence < competitiveMax, pending.batch.valid,
               pending.batch.sequence == sequence + 1, let delta = pending.target.delta(from: baseline)
@@ -139,6 +143,7 @@ struct CompetitionCheckpoint: Codable, Equatable {
         guard remote.resetGeneration == resetGeneration else { return .mismatch }
         guard remote.status == "active" else { return .restricted }
         if remote.sequence == sequence && remote.elapsedMs == remoteElapsedMs && remote.taps == remoteTaps {
+            lastSyncMs = remote.lastSyncMs
             return pending == nil ? .current : .retryPending
         }
         guard let pending, remote.sequence == pending.batch.sequence,
@@ -148,6 +153,7 @@ struct CompetitionCheckpoint: Codable, Equatable {
         remoteElapsedMs = remote.elapsedMs
         remoteTaps = remote.taps
         baseline = pending.target
+        lastSyncMs = remote.lastSyncMs
         self.pending = nil
         return .accepted
     }
