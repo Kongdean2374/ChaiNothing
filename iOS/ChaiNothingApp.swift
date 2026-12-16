@@ -6,9 +6,8 @@ import Combine
 struct ChaiNothingApp: App {
     @StateObject private var model = PlayModel()
     @StateObject private var gameCenter = GameCenterAccess()
-    @StateObject private var ownerSync = OwnerSyncSession()
     var body: some Scene {
-        WindowGroup { ContentView(model: model, gameCenter: gameCenter, ownerSync: ownerSync) }
+        WindowGroup { ContentView(model: model, gameCenter: gameCenter) }
     }
 }
 
@@ -31,11 +30,6 @@ final class PlayModel: ObservableObject {
         return c.seconds * 1_000_000_000 + c.attoseconds / 1_000_000_000
     }
 
-    private var competitionPlayerID: String? {
-        guard engine.owner != nil, AttestDeviceDiagnostic.visible else { return nil }
-        return GameCenterIdentityProof.currentPlayerID
-    }
-
     func setActive(_ active: Bool) {
         if active {
             if !loaded {
@@ -52,12 +46,12 @@ final class PlayModel: ObservableObject {
             }
             guard !engine.active else { return }
             let now = tick()
-            engine.start(at: now, wall: Date(), playerID: competitionPlayerID)
+            engine.start(at: now, wall: Date())
             lastSave = now
             feedback.prepare()
         } else {
             guard engine.active else { return }
-            engine.stop(at: tick(), wall: Date(), playerID: competitionPlayerID)
+            engine.stop(at: tick(), wall: Date())
             state = engine.state
             try? persist()
         }
@@ -67,7 +61,8 @@ final class PlayModel: ObservableObject {
         guard engine.active else { return }
         let now = tick()
         let previousAnomalies = engine.state.clockAnomalies
-        advance(to: now)
+        engine.sample(at: now, wall: Date())
+        if state != engine.state { state = engine.state }
         guard now >= nextSaveAttempt else { return }
         let interval: Int64 = state.taps == lastSavedTaps ? 5_000_000_000 : 1_000_000_000
         if storageIssue || now - lastSave >= interval || state.clockAnomalies != previousAnomalies {
@@ -75,14 +70,9 @@ final class PlayModel: ObservableObject {
         }
     }
 
-    private func advance(to now: Int64) {
-        engine.sample(at: now, wall: Date(), playerID: competitionPlayerID)
-        if state != engine.state { state = engine.state }
-    }
-
     func poke(_ count: Int, haptics: Bool) {
         guard engine.active, count > 0 else { return }
-        engine.poke(count: Int64(count), playerID: competitionPlayerID)
+        engine.poke(count: Int64(count))
         state = engine.state
         let now = tick()
         // Coalesce rapid taps, but persist dirty tap counts at least once per second.
@@ -109,32 +99,6 @@ final class PlayModel: ObservableObject {
         }
     }
 
-    func prepareCompetition(_ checkpoint: CompetitionCheckpoint) {
-        guard loaded, engine.owner == nil,
-              GameCenterIdentityProof.isCurrentPlayer(checkpoint.playerID) else { return }
-        advance(to: tick())
-        engine.restoreOwner(from: checkpoint)
-    }
-
-    func competitionState(for playerID: String) -> PlayState? {
-        guard engine.owner?.playerID == playerID else { return nil }
-        return engine.owner?.state
-    }
-
-    func invalidateCompetitionInterval() {
-        engine.invalidateOwnerInterval()
-    }
-
-    func persistedCompetitionSnapshot(playerID: String, enrolling: Bool) throws -> PlayState {
-        guard loaded, engine.active else { throw LocalStore.StoreError.invalidData }
-        guard GameCenterIdentityProof.isCurrentPlayer(playerID) else { throw CompetitionSyncRunner.Failure.wrongAccount }
-        advance(to: tick())
-        if enrolling { engine.bindOwner(playerID, initial: state) }
-        guard let snapshot = competitionState(for: playerID) else { throw CompetitionCheckpoint.Failure.localRollback }
-        try persist()
-        return snapshot
-    }
-
     var displayTime: String {
         let s = state.seconds
         return String(format: "%02lld:%02lld:%02lld", s / 3600, (s / 60) % 60, s % 60)
@@ -144,7 +108,6 @@ final class PlayModel: ObservableObject {
 struct ContentView: View {
     @ObservedObject var model: PlayModel
     @ObservedObject var gameCenter: GameCenterAccess
-    @ObservedObject var ownerSync: OwnerSyncSession
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("haptics") private var haptics = true
     @AppStorage("keepAwake") private var keepAwake = false
@@ -202,7 +165,7 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 toolbarButton("trophy", label: commerceText("成就", "Achievements")) { showAchievements = true }
                 Spacer()
-                if model.storageIssue || commerce.ledgerIssue || commerce.ledger.missingAmount(production: commerce.displayProduction) {
+                if model.storageIssue || commerce.ledgerIssue || commerce.ledger.missingAmount(production: true) {
                     Button { settings = true } label: {
                         Image(systemName: "exclamationmark.circle").frame(width: 44, height: 44)
                     }.accessibilityLabel(commerceText("紀錄需要確認", "Records need attention"))
@@ -233,14 +196,8 @@ struct ContentView: View {
                         .font(.system(size: 18, weight: .regular, design: displayFont))
                         .monospacedDigit().lineLimit(2).minimumScaleFactor(0.5)
                         .foregroundStyle(displayColor.opacity(0.62))
-                        .accessibilityLabel(commerce.displayProduction ? commerceText("你浪費的金錢", "Money wasted") : commerceText("測試消費", "Test spending"))
+                        .accessibilityLabel(commerceText("你浪費的金錢", "Money wasted"))
                         .accessibilityValue(spending)
-                        .overlay(alignment: .bottom) {
-                            if !commerce.displayProduction {
-                                Text(commerceText("測試", "Test")).font(.system(size: 9)).foregroundStyle(displayColor.opacity(0.45))
-                                    .offset(y: 13).accessibilityHidden(true)
-                            }
-                        }
                 }.foregroundStyle(displayColor).padding(.horizontal, 48).allowsHitTesting(false)
                 TouchSurface { poke($0) }
                     .accessibilityLabel(Text(commerceText("戳戳", "Poke")))
@@ -284,13 +241,12 @@ struct ContentView: View {
             Text(commerceText("請確認網路連線與 Game Center 登入。", "Check your connection and Game Center sign-in."))
         }
         .fullScreenCover(isPresented: $settings) {
-            NothingSettings(model: commerce, play: model, gameCenter: gameCenter, ownerSync: ownerSync)
+            NothingSettings(model: commerce, play: model, gameCenter: gameCenter)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             model.setActive(phase == .active)
             if phase == .active {
                 gameCenter.activate()
-                ownerSync.activate(gameCenter: gameCenter, play: model)
                 Task { await commerce.refresh() }
             }
             UIApplication.shared.isIdleTimerDisabled = phase == .active && keepAwake
@@ -298,18 +254,10 @@ struct ContentView: View {
         .onChange(of: keepAwake) { _, value in
             UIApplication.shared.isIdleTimerDisabled = scenePhase == .active && value
         }
-        .onChange(of: gameCenter.accountID) { _, _ in
-            model.sample()
-            ownerSync.activate(gameCenter: gameCenter, play: model)
-        }
-        .onReceive(gameCenter.$accountID.removeDuplicates()) { id in
-            if ownerSync.observeAccountChange(id) { model.invalidateCompetitionInterval() }
-        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             if UIApplication.shared.applicationState == .active {
                 model.setActive(true)
                 gameCenter.activate()
-                ownerSync.activate(gameCenter: gameCenter, play: model)
                 UIApplication.shared.isIdleTimerDisabled = keepAwake
             }
         }
@@ -325,7 +273,6 @@ struct ContentView: View {
                 model.setActive(UIApplication.shared.applicationState == .active)
                 gameCenter.activate()
                 model.sample()
-                ownerSync.tick(gameCenter: gameCenter, play: model)
             }
         }
     }

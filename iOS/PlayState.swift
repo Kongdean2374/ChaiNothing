@@ -81,10 +81,6 @@ struct PlayEngine {
         return owner.playerID == playerID
     }
 
-    mutating func invalidateOwnerInterval() {
-        ownerVerifiedAtAnchor = false
-    }
-
     mutating func start(at now: Int64, wall: Date, playerID: String? = nil) {
         guard !active else { return }
         anchor = now

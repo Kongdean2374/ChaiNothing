@@ -18,7 +18,7 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
     @Published private(set) var authenticated = false
     @Published private(set) var remoteProgress = GameCenterRemoteProgress()
     @Published private(set) var syncState: GameCenterRemoteProgress.State = .signedOut
-    @Published private(set) var accountID: String?
+    private var accountID: String?
     private var syncTask: Task<Void, Never>?
     private var syncGeneration = UUID()
 
@@ -79,7 +79,6 @@ final class GameCenterAccess: NSObject, ObservableObject, GKGameCenterController
     private static var automaticPromptUsed = false
     private var handlerGeneration = UUID()
     private weak var presentedLogin: UIViewController?
-    var verifiedPlayerID: String? { GameCenterIdentityProof.currentPlayerID }
     private var requested: Destination?
     private var loginController: UIViewController?
 
