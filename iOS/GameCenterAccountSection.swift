@@ -9,8 +9,8 @@ struct GameCenterAccountSection: View {
         switch gameCenter.syncState {
         case .signedOut: return gameCenter.authenticationPending ? commerceText("正在恢復登入…", "Restoring sign-in…") : commerceText("尚未登入，可離線遊玩", "Not signed in; offline play available")
         case .idle: return commerceText("等待讀取", "Waiting to refresh")
-        case .loading: return commerceText("同步中…", "Refreshing…")
-        case .complete: return commerceText("已同步線上紀錄", "Online records refreshed")
+        case .loading: return commerceText("正在讀取線上紀錄…", "Loading online records…")
+        case .complete: return commerceText("已讀取線上紀錄", "Online records loaded")
         case .partial: return commerceText("部分 Apple 紀錄尚未取得", "Some Apple records unavailable")
         case .unavailable: return commerceText("暫時無法讀取 Apple 紀錄", "Apple records unavailable")
         }
@@ -34,7 +34,7 @@ struct GameCenterAccountSection: View {
                     Spacer()
                     if gameCenter.syncState == .loading { ProgressView() }
                     else {
-                        Button(commerceText("重新同步", "Refresh")) { gameCenter.refreshProgress() }
+                        Button(commerceText("重新讀取", "Reload")) { gameCenter.refreshProgress() }
                             .font(.caption).frame(minHeight: 44)
                     }
                 }
@@ -60,7 +60,7 @@ struct GameCenterAccountSection: View {
                     Spacer()
                     Text(progress.scoreText(GameCenterRemoteProgress.pointsID)).monospacedDigit()
                 }
-                NothingLabel(commerceText("戰績上傳尚未開放。", "Score uploads not enabled."))
+                NothingLabel(commerceText("線上紀錄僅供瀏覽。本機成就與戰績保存在此裝置。", "Online records are read-only. Local achievements and scores are stored on this device."))
                 }.font(.subheadline).foregroundStyle(.secondary)
             }
         }
