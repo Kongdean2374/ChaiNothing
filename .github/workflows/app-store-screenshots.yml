@@ -17,21 +17,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Build unsigned simulator app
+      - name: Build and ad hoc sign the simulator app
         run: |
           set -euo pipefail
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           python3 Scripts/generate-app-icon.py
           xcodegen generate --spec project.yml
-          xcodebuild -project ChaiNothing.xcodeproj -scheme ChaiNothing -configuration Release \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath screenshot-build CODE_SIGNING_ALLOWED=NO build
-      - name: Ad hoc sign the simulator app for local Keychain access
-        run: |
-          set -euo pipefail
-          app=screenshot-build/Build/Products/Release-iphonesimulator/ChaiNothing.app
-          entitlements="$(mktemp)"
-          trap 'rm -f "$entitlements"' EXIT
+          entitlements="$RUNNER_TEMP/chainothing-simulator.entitlements"
           python3 - "$entitlements" <<'PY'
           import plistlib
           import sys
@@ -45,8 +37,10 @@ jobs:
                   "keychain-access-groups": [identifier],
               }, output)
           PY
-          codesign --force --sign - --entitlements "$entitlements" "$app"
-          codesign --verify --strict "$app"
+          xcodebuild -project ChaiNothing.xcodeproj -scheme ChaiNothing -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath screenshot-build CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_ENTITLEMENTS="$entitlements" build
       - name: Capture real home screens on iPhone and iPad in both languages
         run: |
           python3 Scripts/capture-home-screenshots.py
