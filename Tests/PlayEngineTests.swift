@@ -67,6 +67,14 @@ final class PlayEngineTests: XCTestCase {
         XCTAssertEqual(relaunched.state.seconds, 6)
         XCTAssertEqual(relaunched.owner?.state.taps, 817)
         XCTAssertEqual(relaunched.owner?.state.seconds, 3)
+
+        let privateHistory = relaunched.save.owner
+        relaunched.start(at: 3_000_000_000, wall: epoch.addingTimeInterval(103))
+        relaunched.poke(count: 10)
+        relaunched.stop(at: 4_000_000_000, wall: epoch.addingTimeInterval(104))
+        XCTAssertEqual(relaunched.state.taps, 873)
+        XCTAssertEqual(relaunched.state.seconds, 7)
+        XCTAssertEqual(relaunched.save.owner, privateHistory)
     }
 
     func testLegacyGuestSaveAndFrozenZeroTapBatchMigrateWithoutCreditingAmbiguousTaps() throws {

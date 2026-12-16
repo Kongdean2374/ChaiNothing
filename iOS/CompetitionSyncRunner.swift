@@ -1,14 +1,14 @@
 import Foundation
 
-// The owner session invokes this runner for manual sync or opt-in foreground
-// sync. No Game Center proof is persisted.
+// Sync orchestration kept for future competition work. The App Store app
+// does not start it. No Game Center proof is persisted.
 @MainActor
 final class CompetitionSyncRunner {
     enum Outcome: Equatable {
         case notEnrolled, noNewData, synchronized, restricted, resetRequired, mismatch
         case coolingDown(Int64)
     }
-    enum Failure: Error { case busy, wrongAccount, invalidCheckpoint, unconfirmed, interrupted }
+    enum Failure: Error { case busy, wrongAccount, invalidCheckpoint, unconfirmed }
 
     struct Dependencies {
         var load: () throws -> CompetitionCheckpoint?
