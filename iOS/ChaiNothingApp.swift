@@ -30,7 +30,7 @@ final class PlayModel: ObservableObject {
         return c.seconds * 1_000_000_000 + c.attoseconds / 1_000_000_000
     }
 
-    func setActive(_ active: Bool) {
+    func setActive(_ active: Bool, gameCenterID: String?) {
         if active {
             if !loaded {
                 do {
@@ -46,22 +46,22 @@ final class PlayModel: ObservableObject {
             }
             guard !engine.active else { return }
             let now = tick()
-            engine.start(at: now, wall: Date())
+            engine.start(at: now, wall: Date(), gameCenterID: gameCenterID)
             lastSave = now
             feedback.prepare()
         } else {
             guard engine.active else { return }
-            engine.stop(at: tick(), wall: Date())
+            engine.stop(at: tick(), wall: Date(), gameCenterID: gameCenterID)
             state = engine.state
             try? persist()
         }
     }
 
-    func sample() {
+    func sample(gameCenterID: String?) {
         guard engine.active else { return }
         let now = tick()
         let previousAnomalies = engine.state.clockAnomalies
-        engine.sample(at: now, wall: Date())
+        engine.sample(at: now, wall: Date(), gameCenterID: gameCenterID)
         if state != engine.state { state = engine.state }
         guard now >= nextSaveAttempt else { return }
         let interval: Int64 = state.taps == lastSavedTaps ? 5_000_000_000 : 1_000_000_000
@@ -70,18 +70,35 @@ final class PlayModel: ObservableObject {
         }
     }
 
-    func poke(_ count: Int, haptics: Bool) {
+    func poke(_ count: Int, haptics: Bool, gameCenterID: String?) {
         guard engine.active, count > 0 else { return }
-        engine.poke(count: Int64(count))
-        state = engine.state
         let now = tick()
+        guard engine.sample(at: now, wall: Date(), gameCenterID: gameCenterID) else {
+            state = engine.state
+            if now >= nextSaveAttempt { try? persist() }
+            return
+        }
+        engine.poke(count: Int64(count), gameCenterID: gameCenterID)
+        state = engine.state
         // Coalesce rapid taps, but persist dirty tap counts at least once per second.
-        if now >= nextSaveAttempt && now - lastSave >= 1_000_000_000 { sample() }
+        if now >= nextSaveAttempt && now - lastSave >= 1_000_000_000 { try? persist() }
         if haptics && now - lastHaptic >= 50_000_000 {
             feedback.impactOccurred()
             feedback.prepare()
             lastHaptic = now
         }
+    }
+
+    func gameCenterProgress(for id: String) -> PlayState? {
+        guard loaded, !storageIssue else { return nil }
+        return engine.gameCenter[id]
+    }
+
+    func flushGameCenterProgress() -> Bool {
+        do {
+            try persist()
+            return true
+        } catch { return false }
     }
 
     private func persist() throws {
@@ -145,7 +162,7 @@ struct ContentView: View {
     }
     private func poke(_ count: Int) {
         let before = model.state.taps
-        model.poke(count, haptics: haptics)
+        model.poke(count, haptics: haptics, gameCenterID: gameCenter.currentPlayerID)
         let delta = model.state.taps - before
         guard delta > 0 else { return }
         pulseCount = Int(delta)
@@ -244,7 +261,7 @@ struct ContentView: View {
             NothingSettings(model: commerce, play: model, gameCenter: gameCenter)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
-            model.setActive(phase == .active)
+            model.setActive(phase == .active, gameCenterID: gameCenter.currentPlayerID)
             if phase == .active {
                 gameCenter.activate()
                 Task { await commerce.refresh() }
@@ -256,23 +273,24 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             if UIApplication.shared.applicationState == .active {
-                model.setActive(true)
+                model.setActive(true, gameCenterID: gameCenter.currentPlayerID)
                 gameCenter.activate()
                 UIApplication.shared.isIdleTimerDisabled = keepAwake
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            model.setActive(false)
+            model.setActive(false, gameCenterID: gameCenter.currentPlayerID)
             UIApplication.shared.isIdleTimerDisabled = false
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-            model.sample()
+            model.sample(gameCenterID: gameCenter.currentPlayerID)
         }
         .onReceive(timer) { _ in
             if scenePhase == .active {
-                model.setActive(UIApplication.shared.applicationState == .active)
                 gameCenter.activate()
-                model.sample()
+                model.setActive(UIApplication.shared.applicationState == .active, gameCenterID: gameCenter.currentPlayerID)
+                model.sample(gameCenterID: gameCenter.currentPlayerID)
+                gameCenter.synchronize(play: model)
             }
         }
     }

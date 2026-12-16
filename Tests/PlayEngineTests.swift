@@ -13,11 +13,15 @@ final class PlayEngineTests: XCTestCase {
     }
     func testClockJumpAndReturnDoNotCreditTime() {
         var e = PlayEngine()
-        e.start(at: 0, wall: epoch)
-        e.sample(at: 1_000_000_000, wall: epoch.addingTimeInterval(86401))
-        e.stop(at: 2_000_000_000, wall: epoch.addingTimeInterval(2))
-        XCTAssertEqual(e.state.seconds, 2)
+        e.start(at: 0, wall: epoch, gameCenterID: "G:first")
+        XCTAssertFalse(e.sample(at: 1_000_000_000, wall: epoch.addingTimeInterval(86401), gameCenterID: "G:first"))
+        XCTAssertFalse(e.sample(at: 2_000_000_000, wall: epoch.addingTimeInterval(2), gameCenterID: "G:first"))
+        XCTAssertEqual(e.state.seconds, 0)
         XCTAssertEqual(e.state.clockAnomalies, 2)
+        XCTAssertNil(e.gameCenter["G:first"])
+        e.stop(at: 3_000_000_000, wall: epoch.addingTimeInterval(3), gameCenterID: "G:first")
+        XCTAssertEqual(e.state.seconds, 1)
+        XCTAssertEqual(e.gameCenter["G:first"]?.seconds, 1)
     }
     func testInactiveTapsAndRepeatedStart() {
         var e = PlayEngine()
@@ -37,6 +41,36 @@ final class PlayEngineTests: XCTestCase {
         e.start(at: 4_000_000_000, wall: epoch.addingTimeInterval(4))
         e.stop(at: 4_500_000_000, wall: epoch.addingTimeInterval(4.5))
         XCTAssertEqual(e.state.seconds, 1)
+    }
+
+    func testGameCenterProgressSurvivesDisconnectAndKeepsAccountsSeparate() throws {
+        let old = PlayState(elapsedNanoseconds: 60_000_000_000, taps: 100)
+        let legacy = try JSONDecoder().decode(PlaySave.self, from: JSONEncoder().encode(old))
+        XCTAssertTrue(legacy.gameCenter.isEmpty)
+        var engine = PlayEngine(save: legacy)
+        engine.start(at: 0, wall: epoch, gameCenterID: "G:first")
+        engine.poke(count: 2, gameCenterID: "G:first")
+        engine.sample(at: 1_000_000_000, wall: epoch.addingTimeInterval(1), gameCenterID: "G:first")
+        engine.sample(at: 2_000_000_000, wall: epoch.addingTimeInterval(2))
+        engine.poke(count: 9)
+        engine.sample(at: 3_000_000_000, wall: epoch.addingTimeInterval(3), gameCenterID: "G:second")
+        engine.poke(count: 5, gameCenterID: "G:second")
+        engine.stop(at: 4_000_000_000, wall: epoch.addingTimeInterval(4), gameCenterID: "G:second")
+        let encoded = try JSONEncoder().encode(engine.save)
+        let saved = try JSONDecoder().decode(PlaySave.self, from: encoded)
+        XCTAssertTrue(saved.isValid)
+        XCTAssertEqual(saved.gameCenter["G:first"]?.taps, 2)
+        XCTAssertEqual(saved.gameCenter["G:second"]?.taps, 5)
+
+        var restored = PlayEngine(save: saved)
+        restored.start(at: 0, wall: epoch, gameCenterID: "G:first")
+        restored.poke(gameCenterID: "G:first")
+        restored.stop(at: 2_000_000_000, wall: epoch.addingTimeInterval(2), gameCenterID: "G:first")
+        XCTAssertEqual(restored.state.taps, 117)
+        XCTAssertEqual(restored.state.seconds, 66)
+        XCTAssertEqual(restored.gameCenter["G:first"]?.taps, 3)
+        XCTAssertEqual(restored.gameCenter["G:first"]?.seconds, 3)
+        XCTAssertEqual(restored.gameCenter["G:second"]?.seconds, 1)
     }
 
     func testOwnerPlaySurvivesAccountChangesSignOutAndRelaunch() throws {

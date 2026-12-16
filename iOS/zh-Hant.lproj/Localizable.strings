@@ -26,7 +26,6 @@
 "Keep screen awake" = "防止自動鎖定";
 "Leaderboards and achievements" = "排行榜與成就";
 "Local achievement points" = "本機成就點數";
-"Local achievements do not require sign-in. Global rankings use Game Center; score synchronization is not yet available." = "不必登入也能解鎖本機成就。全球排行榜需使用 Game Center；目前戰績同步尚未開放。";
 "Local spending record unavailable; purchases paused." = "本機消費紀錄無法驗證或保存，購買已暫停。";
 "Locked" = "尚未解鎖";
 "Manage Subscriptions" = "管理訂閱";

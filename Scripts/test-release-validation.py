@@ -7,9 +7,9 @@ info=load("validate-app-info")
 upload=load("upload-testflight")
 class ReleaseMetadata(unittest.TestCase):
     def test_orientations(self):
-        valid={"CFBundleIdentifier":"cc.chaihome.nothing","UIDeviceFamily":[1,2],"UISupportedInterfaceOrientations":list(info.PAD),"UISupportedInterfaceOrientations~iphone":list(info.PHONE),"UISupportedInterfaceOrientations~ipad":list(info.PAD)}
+        valid={"CFBundleIdentifier":"cc.chaihome.nothing","UIDeviceFamily":[1,2],"UISupportedInterfaceOrientations":list(info.PAD),"UISupportedInterfaceOrientations~iphone":list(info.PHONE),"UISupportedInterfaceOrientations~ipad":list(info.PAD),"SKIncludeConsumableInAppPurchaseHistory":True}
         info.validate(valid)
-        for override in [{"UISupportedInterfaceOrientations~ipad":[]},{"UISupportedInterfaceOrientations":[]},{"UIDeviceFamily":[1]},{"UIRequiresFullScreen":True}]:
+        for override in [{"UISupportedInterfaceOrientations~ipad":[]},{"UISupportedInterfaceOrientations":[]},{"UIDeviceFamily":[1]},{"UIRequiresFullScreen":True},{"SKIncludeConsumableInAppPurchaseHistory":False}]:
             with self.assertRaises(ValueError): info.validate(valid|override)
     def test_upload(self):
         self.assertTrue(upload.accepted(0,"UPLOAD SUCCEEDED with no errors"))

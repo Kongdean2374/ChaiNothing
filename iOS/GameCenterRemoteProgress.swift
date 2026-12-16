@@ -9,23 +9,23 @@ struct GameCenterRemoteProgress: Equatable {
     static let leaderboardIDs = [timeID, tapsID, pointsID]
     var scores: [String: Int] = [:]
     var availableBoards: Set<String> = []
-    var unlockedCount: Int?
+    var completedAchievementIDs: Set<String>?
+    var unlockedCount: Int? { completedAchievementIDs?.count }
     var state: State = .idle
 
     @MainActor
-    static func load() async -> Self {
+    static func load(for id: String) async -> Self {
         var result = Self()
         let player = GKLocalPlayer.local
-        guard player.isAuthenticated else { result.state = .signedOut; return result }
-        let id = player.teamPlayerID
         func current() -> Bool {
-            !Task.isCancelled && player.isAuthenticated && player.teamPlayerID == id
+            !Task.isCancelled && player.isAuthenticated && player.gamePlayerID == id
         }
+        guard current() else { result.state = .signedOut; return result }
         do {
             let achievements = try await GKAchievement.loadAchievements()
             guard current() else { return Self() }
             let allowed = Set(LocalAchievementCatalog.all.map(\.id))
-            result.unlockedCount = Set(achievements.filter { $0.isCompleted && allowed.contains($0.identifier) }.map(\.identifier)).count
+            result.completedAchievementIDs = Set(achievements.filter { $0.isCompleted && allowed.contains($0.identifier) }.map(\.identifier))
         } catch {}
         guard current() else { return Self() }
         do {
@@ -39,7 +39,7 @@ struct GameCenterRemoteProgress: Equatable {
                     // A successful nil entry means the player has no published score.
                     // It is not the same as an unavailable board or failed request.
                     if let entry {
-                        guard entry.player.teamPlayerID == id, entry.score >= 0 else { continue }
+                        guard entry.score >= 0 else { continue }
                         result.scores[board.baseLeaderboardID] = entry.score
                     }
                     result.availableBoards.insert(board.baseLeaderboardID)
@@ -55,5 +55,39 @@ struct GameCenterRemoteProgress: Equatable {
     func scoreText(_ id: String) -> String {
         if let score = scores[id] { return score.formatted() }
         return availableBoards.contains(id) ? commerceText("尚無戰績", "No score yet") : "—"
+    }
+}
+
+struct GameCenterSubmission: Equatable {
+    let scores: [String: Int]
+    let achievementIDs: Set<String>
+
+    init(play: PlayState) {
+        let earned = LocalAchievementCatalog.all.filter { $0.earned(in: play) }
+        scores = [
+            GameCenterRemoteProgress.timeID: Int(clamping: play.seconds),
+            GameCenterRemoteProgress.tapsID: Int(clamping: play.taps),
+        ]
+        achievementIDs = Set(earned.map(\.id))
+    }
+
+    func scoreToSend(for board: String, comparedWith remote: GameCenterRemoteProgress) -> Int? {
+        guard remote.availableBoards.contains(board) else { return nil }
+        let score: Int
+        if board == GameCenterRemoteProgress.pointsID {
+            guard let completed = remote.completedAchievementIDs else { return nil }
+            let earned = achievementIDs.union(completed)
+            score = LocalAchievementCatalog.all.filter { earned.contains($0.id) }.reduce(0) { $0 + $1.points }
+        } else {
+            guard let proposed = scores[board] else { return nil }
+            score = proposed
+        }
+        guard score > (remote.scores[board] ?? 0) else { return nil }
+        return score
+    }
+
+    func achievementsToSend(comparedWith remote: GameCenterRemoteProgress) -> [String] {
+        guard let completed = remote.completedAchievementIDs else { return [] }
+        return achievementIDs.subtracting(completed).sorted()
     }
 }
