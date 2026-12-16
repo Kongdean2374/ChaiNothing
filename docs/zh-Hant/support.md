@@ -6,9 +6,9 @@
 
 ## 常見問題
 
-- **需要登入嗎？** 本機計數與成就無須帳號。Game Center 為選用，戰績同步目前尚未開放。
+- **需要登入嗎？** 本機計數與成就可離線使用。Game Center 可用時會自動登入並同步。你可在 ChaiNothing 的設定登出，之後再登入。
 - **商品無法載入？** 請確認網路及 Apple 帳號狀態，再於商店重試。商品及實際價格以 Apple 提供的資訊為準。
-- **Nothing+ 無法使用？** 若已購買，請在商店選擇恢復購買。已完成的消耗型購買紀錄不保證可完整恢復。
+- **Nothing+ 無法使用？** 請使用原購買的 Apple 帳號，並在商店選擇「恢復購買」。App 會核對有效的 Nothing+ 權限和 Apple 提供的交易紀錄。
 - **如何取消訂閱或退款？** [管理 Apple 訂閱](https://apps.apple.com/account/subscriptions)；[Apple 購買與退款支援](https://reportaproblem.apple.com/)。
 - **存檔異常？** 請先保留 App，不要急著移除，並提供畫面上的錯誤訊息。
 

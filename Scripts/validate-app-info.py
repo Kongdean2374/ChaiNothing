@@ -18,6 +18,8 @@ def validate(info):
             raise ValueError("Missing supported orientations: " + key)
     if info.get("UIRequiresFullScreen") is True:
         raise ValueError("Do not disable iPad multitasking to bypass orientation requirements")
+    if info.get("SKIncludeConsumableInAppPurchaseHistory") is not True:
+        raise ValueError("Expected StoreKit purchase history to include finished consumables")
 def validate_bundle(app):
     for language in ("zh-Hant", "en"):
         for name in ("Localizable.strings", "privacy.md", "terms.md"):
@@ -28,6 +30,6 @@ def main():
     path = Path(sys.argv[1])
     validate(plistlib.loads(path.read_bytes()))
     validate_bundle(path.parent)
-    print("Compiled iPhone/iPad orientation metadata and native language resources verified")
+    print("Compiled device orientations, StoreKit history and native language resources verified")
 if __name__ == "__main__":
     main()

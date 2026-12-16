@@ -13,6 +13,10 @@ targets:
     type: application
     platform: iOS
     sources: [iOS]
+    info:
+      path: Signing/ChaiNothing-Info.plist
+      properties:
+        SKIncludeConsumableInAppPurchaseHistory: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cc.chaihome.nothing

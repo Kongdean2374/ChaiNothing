@@ -67,20 +67,21 @@ struct LocalAchievementsView: View {
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             NothingLabel(commerceText("本機成就", "Local achievements"))
-            VStack(alignment: .leading, spacing: 4) {
-                GameCenterAccountSection(gameCenter: gameCenter, openOnline: openOnline)
-                Button { openOnline(.achievements) } label: {
-                    NothingRow {
-                        Text(commerceText("Game Center 成就", "Game Center achievements"))
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption)
+            if gameCenter.connected {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { openOnline(.achievements) } label: {
+                        NothingRow {
+                            Text(commerceText("Game Center 成就", "Game Center achievements"))
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
                     }
-                }
-                Button { openOnline(.leaderboards) } label: {
-                    NothingRow {
-                        Text(commerceText("全球排行榜", "Global leaderboards"))
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption)
+                    Button { openOnline(.leaderboards) } label: {
+                        NothingRow {
+                            Text(commerceText("全球排行榜", "Global leaderboards"))
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
                     }
                 }
             }

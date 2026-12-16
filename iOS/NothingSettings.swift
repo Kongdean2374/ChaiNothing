@@ -53,7 +53,33 @@ struct NothingSettings: View {
                     if model.ledger.missingAmount(production: true) { Text(commerceText("部分交易金額未知", "Some transaction amounts unknown")) }
                 }.font(.footnote).foregroundStyle(.orange)
             }
-            GameCenterAccountSection(gameCenter: gameCenter) { gameCenter.open($0) }
+            VStack(alignment: .leading, spacing: 4) {
+                NothingLabel("Game Center")
+                Button {
+                    if gameCenter.authenticated {
+                        gameCenter.disconnect()
+                        play.sample(gameCenterID: nil)
+                    } else {
+                        gameCenter.connect()
+                    }
+                } label: {
+                    NothingRow {
+                        Text(gameCenter.authenticated
+                             ? commerceText("登出 Game Center", "Sign Out of Game Center")
+                             : commerceText("登入 Game Center", "Sign In to Game Center"))
+                        Spacer(minLength: 8)
+                        if let name = gameCenter.displayName {
+                            Text(name).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        } else if gameCenter.authenticationPending {
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(gameCenter.authenticationPending)
+                .accessibilityHint(gameCenter.authenticated
+                    ? commerceText("暫停此 App 的 Game Center 同步，保留紀錄。", "Pause Game Center for this app and keep records.")
+                    : commerceText("登入後會自動同步線上成績。", "Sign in to sync online scores automatically."))
+            }
             DisclosureGroup(commerceText("關於", "About"), isExpanded: $showAbout) {
                 ForEach(NothingLegalDocument.allCases) { item in
                     Button { document = item } label: {

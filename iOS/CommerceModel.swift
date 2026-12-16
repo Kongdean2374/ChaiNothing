@@ -20,7 +20,7 @@ final class CommerceModel: ObservableObject {
     @Published private(set) var message: String?
     private let store = LocalStore(account: "commerce-v1")
     private var listener: Task<Void, Never>?
-    private var refreshing = false
+    private var refreshTask: Task<Void, Never>?
     private var entitlementRevision = 0
 
     init() {
@@ -116,12 +116,22 @@ final class CommerceModel: ObservableObject {
     }
 
     func refresh() async {
-        guard !refreshing else { return }
-        refreshing = true
-        defer { refreshing = false; checked = true }
+        guard !busy else { return }
+        if let refreshTask {
+            await refreshTask.value
+            return
+        }
+        let task = Task { await reconcilePurchases() }
+        refreshTask = task
+        await task.value
+        refreshTask = nil
+    }
+
+    private func reconcilePurchases() async {
+        defer { checked = true }
         await refreshEntitlements()
         for await result in StoreKit.Transaction.unfinished { await handle(result, finish: true) }
-        // Finished consumables are retained locally; other verified history and refunds are reconciled.
+        // History updates the ledger by transaction ID. Only unfinished transactions are finished.
         for await result in StoreKit.Transaction.all { await handle(result, finish: false) }
         await refreshEntitlements()
     }
@@ -164,8 +174,13 @@ final class CommerceModel: ObservableObject {
         defer { busy = false }
         do {
             try await AppStore.sync()
-            await refresh()
-            if !ledgerIssue { message = commerceText("已重新檢查購買權限。", "Purchase entitlements checked.") }
+            await refreshTask?.value
+            await reconcilePurchases()
+            if !ledgerIssue, message == nil {
+                message = plusActive
+                    ? commerceText("已恢復 Nothing+，並更新消費紀錄。", "Nothing+ restored and spending records updated.")
+                    : commerceText("已核對購買紀錄，目前沒有有效的 Nothing+。", "Purchase history checked. No active Nothing+ entitlement.")
+            }
         } catch { message = commerceText("恢復購買失敗，請稍後重試。", "Restore failed. Try again later.") }
     }
 }
@@ -174,13 +189,12 @@ struct CommerceView: View {
     @ObservedObject var model: CommerceModel
     @Environment(\.openURL) private var openURL
     @State private var document: NothingLegalDocument?
-    @State private var showDetails = false
     private var missing: Int { CommerceCatalog.all.count - model.products.count }
 
     var body: some View {
         NothingPage(title: commerceText("商店", "Store")) {
             VStack(alignment: .leading, spacing: 0) {
-                NothingLabel(commerceText("Nothing · 自願支持", "Nothing · Voluntary support"))
+                NothingLabel(commerceText("贊助", "Support"))
                 ForEach(CommerceCatalog.tips, id: \.self) { id in
                     if let product = model.products[id] { purchaseRow(product, title: nil) }
                 }
@@ -197,7 +211,7 @@ struct CommerceView: View {
                 plusRow(CommerceCatalog.yearly, title: commerceText("年費", "Yearly"))
                 plusRow(CommerceCatalog.lifetime, title: commerceText("永久版", "Lifetime"))
                 if !model.plusAccess.lifetimeOwned {
-                    NothingLabel(commerceText("訂閱自動續訂；永久版一次付費。", "Subscriptions auto-renew; lifetime is a one-time purchase."))
+                    NothingLabel(commerceText("訂閱自動續訂，可在 Apple 帳號取消。永久版一次付費，不會取消既有訂閱。", "Subscriptions auto-renew and can be canceled in your Apple Account. Lifetime is a one-time purchase and leaves existing subscriptions active."))
                 } else if model.plusAccess.verifiedIDs.contains(CommerceCatalog.monthly) || model.plusAccess.verifiedIDs.contains(CommerceCatalog.yearly) {
                     NothingLabel(commerceText("永久版不會取消現有訂閱。", "Lifetime does not cancel existing subscriptions."))
                 }
@@ -230,12 +244,6 @@ struct CommerceView: View {
                         Button(item.title) { document = item }.frame(minHeight: 44)
                     }
                 }.font(.footnote).foregroundStyle(.secondary)
-                DisclosureGroup(isExpanded: $showDetails) {
-                    NothingLabel(commerceText("贊助沒有額外功能。月費、年費自動續訂，可在 Apple 帳號取消。永久版包含全部 Nothing+ 功能，但不會取消既有訂閱。", "Support purchases add no features. Monthly and yearly plans auto-renew and can be canceled in your Apple Account. Lifetime includes all Nothing+ features but does not cancel existing subscriptions."))
-                } label: {
-                    Text(commerceText("購買說明", "Purchase details")).font(.footnote)
-                        .frame(minHeight: 44, alignment: .leading)
-                }.foregroundStyle(.secondary)
             }.font(.subheadline)
         }.fullScreenCover(item: $document) { NothingLegalView(document: $0) }
          .task {
