@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Read ChaiNothing TestFlight build
+      - name: Read ChaiNothing TestFlight builds
         env:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -94,39 +94,36 @@ jobs:
           def attr(obj): return obj.get("attributes") or {}
           def rid(obj): return urllib.parse.quote(str(obj["id"]),safe="")
           def related(obj,rel): return obj.get("relationships",{}).get(rel,{}).get("links",{}).get("related")
+          def build_for(version):
+              report = get("/v1/builds", {
+                  "filter[app]": "6843931727",
+                  "filter[version]": version,
+                  "include": "buildBetaDetail,betaGroups",
+                  "fields[builds]": "version,processingState,expired,usesNonExemptEncryption,buildBetaDetail,betaGroups",
+                  "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
+                  "fields[betaGroups]": "isInternalGroup,hasAccessToAllBuilds",
+              })
+              matches = [row for row in report["data"] if attr(row).get("version") == version]
+              if len(matches) != 1:
+                  raise SystemExit("Could not identify a single build for " + version)
+              return matches[0], report.get("included", [])
+          def status(build, included):
+              detail = build.get("relationships", {}).get("buildBetaDetail", {}).get("data") or {}
+              beta = next((attr(row) for row in included
+                           if row.get("type") == "buildBetaDetails" and row.get("id") == detail.get("id")), {})
+              return dict(version=attr(build).get("version"), processing=attr(build).get("processingState"),
+                          expired=attr(build).get("expired"), internal=beta.get("internalBuildState"),
+                          external=beta.get("externalBuildState"),
+                          nonExemptEncryption=attr(build).get("usesNonExemptEncryption"),
+                          internalGroups=sum(row.get("type") == "betaGroups" and
+                                             attr(row).get("isInternalGroup") is True for row in included))
           apps = [app for app in items("/v1/apps", {"filter[bundleId]": BUNDLE})
                   if attr(app).get("bundleId") == BUNDLE and app.get("id") == "6843931727"]
           if len(apps) != 1:
               raise SystemExit("ChaiNothing App Store Connect app did not match")
-          params = {
-              "filter[app]": apps[0]["id"],
-              "filter[version]": "1015.2",
-              "include": "buildBetaDetail,betaGroups",
-              "fields[builds]": "version,processingState,expired,usesNonExemptEncryption,buildBetaDetail,betaGroups",
-              "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
-              "fields[betaGroups]": "isInternalGroup,hasAccessToAllBuilds",
-          }
-          for attempt in range(4):
-              report = get("/v1/builds", params)
-              builds = [b for b in report["data"] if attr(b).get("version") == "1015.2"]
-              if len(builds) > 1:
-                  raise SystemExit("Ambiguous version")
-              if builds:
-                  build = builds[0]
-                  detail = build.get("relationships", {}).get("buildBetaDetail", {}).get("data") or {}
-                  included = report.get("included", [])
-                  beta = next((attr(x) for x in included if x.get("id") == detail.get("id") and x.get("type") == "buildBetaDetails"), {})
-                  groups = [attr(x) for x in included if x.get("type") == "betaGroups"]
-                  a = attr(build)
-                  print(json.dumps(dict(build=a.get("version"), processing=a.get("processingState"),
-                      expired=a.get("expired"), internal=beta.get("internalBuildState"),
-                      external=beta.get("externalBuildState"),
-                      internalGroups=sum(g.get("isInternalGroup") is True for g in groups),
-                      nonExemptEncryption=a.get("usesNonExemptEncryption"))), flush=True)
-                  if a.get("processingState") in {"FAILED", "INVALID"} or beta.get("internalBuildState") in {"IN_BETA_TESTING", "MISSING_EXPORT_COMPLIANCE"}:
-                      break
-              else:
-                  print("Build 1015.2 is not listed yet.", flush=True)
-              if attempt < 3:
-                  time.sleep(25)
+          previous = status(*build_for("1014.1"))
+          print("Previous build: " + json.dumps(previous), flush=True)
+          build, included = build_for("1015.2")
+          current = status(build, included)
+          print("Current build: " + json.dumps(current), flush=True)
           PY
