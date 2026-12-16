@@ -14,7 +14,8 @@ def sim(*args, **kw):
     return subprocess.run(["xcrun", "simctl", *args], check=True, **kw)
 devices = json.loads(subprocess.check_output(["xcrun","simctl","list","devices","available","-j"]))["devices"]
 pool = [d for runtime, values in devices.items() if "iOS" in runtime for d in values if d.get("isAvailable")]
-phone_names = ("iPhone 18 Pro", "iPhone 17 Pro", "iPhone 17", "iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro", "iPhone 15", "iPhone 14 Pro")
+phone_names = ("iPhone 18 Pro Max", "iPhone 17 Pro Max", "iPhone 16 Pro Max", "iPhone 16 Plus",
+               "iPhone 15 Pro Max", "iPhone 15 Plus", "iPhone 14 Pro Max", "iPhone Air")
 pad_names = ("iPad Pro 13-inch (M5)", "iPad Pro 13-inch (M4)", "iPad Air 13-inch (M4)", "iPad Air 13-inch (M3)", "iPad Air 13-inch (M2)", "iPad Pro (12.9-inch) (6th generation)")
 def select(names):
     for name in names:
@@ -22,7 +23,7 @@ def select(names):
         if matches:
             return matches[-1]
     raise RuntimeError("No supported simulator installed: " + ", ".join(names))
-targets = [("iphone", select(phone_names), {(1179,2556),(1206,2622)}),
+targets = [("iphone", select(phone_names), {(1260,2736),(1290,2796),(1320,2868)}),
            ("ipad", select(pad_names), {(2048,2732),(2064,2752)})]
 manifest = []
 with tempfile.TemporaryDirectory() as tmp:
